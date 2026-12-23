@@ -1,6 +1,6 @@
 # sciagent
 
-sciagent is an experimental CodeAct agent for mathematical research and scientific computing with formal verification built-in. Backend by sandboxed code execution powered by `llm-sandbox`, web search plugin and persistent context memory.
+sciagent is an experimental CodeAct agent for mathematical research and scientific computing with formal verification built-in. Supports planning, sandboxed code execution powered by `llm-sandbox`, web search plugin for knowledge discovery and persistent context memory.
 
 ## Try it
 
