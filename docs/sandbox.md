@@ -4,7 +4,7 @@
 
 Use one disposable Docker container per active computation run, managed through `llm-sandbox`. Inside the container, an IPython process keeps mathematical objects alive between cells. A search-only run allocates no container. No container or interpreter is shared across runs.
 
-This is the proposed runtime design. The offline SageMath integration still needs a test against a pinned image and library release.
+See the [implementation and run instructions](../src/sandbox/README.md) and [Docker integration tests](../tests/test_sandbox_docker.py) for the offline SageMath runtime.
 
 ## Execution contract
 
