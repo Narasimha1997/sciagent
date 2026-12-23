@@ -10,7 +10,7 @@ def _bytes(text: str) -> int:
     return len(text.encode("utf-8"))
 
 
-def _knowledge_order(
+def knowledge_order(
     state: WorkingMemory, requested: tuple[str, ...]
 ) -> Iterator[KnowledgeEntry]:
     active = state.active_subtask
@@ -96,7 +96,7 @@ class ContextBuilder:
         for ref in requested:
             recall(ref, required=True)
 
-        ordered = list(_knowledge_order(state, requested))
+        ordered = list(knowledge_order(state, requested))
         for entry in ordered:
             if entry.status in {"refuted", "disputed"} or entry.kind == "assumption":
                 add(entry.id, entry)

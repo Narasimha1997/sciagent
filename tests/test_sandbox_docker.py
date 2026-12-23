@@ -6,6 +6,7 @@ from uuid import uuid4
 import docker
 import pytest
 
+from src.context import ContextManager
 from src.memory import MemoryStore
 from src.sandbox import InputFile, SandboxConfig, SandboxManager
 from src.sandbox.errors import SandboxStartupError, TransferError
@@ -26,6 +27,8 @@ def test_scientific_run(tmp_path, monkeypatch):
     monkeypatch.setenv("HOST_ONLY_MARKER", uuid4().hex)
 
     async def exercise(run, client):
+        context = ContextManager(run)
+        prefix = context.get_context().messages
         config = SandboxConfig(storage_root=tmp_path, max_artifact_size_mb=1, seed=42)
         async with SandboxManager("science", config, memory=run) as box:
             await box.upload(InputFile(filename="demo.csv", data=b"1,2\n"))
@@ -58,6 +61,12 @@ assert len(set(candidates)) == f.degree() == 4
 """)
             assert result.stdout.strip() == "[0, 0, 0, 0] 4 4", result
             assert result.generation == 1 and run.state.workspace["f"].available
+            current = context.get_context()
+            assert current.messages[: len(prefix)] == prefix
+            assert sum(m.role == "assistant" for m in current.messages) == 2
+            assert any(result.stdout.strip() in m.content for m in current.messages)
+            assert current == context.get_context()
+            assert len(run.state.trajectory) == 2
             result = await box.execute("""
 import os, socket, numpy as np
 from pathlib import Path
@@ -103,6 +112,9 @@ print("first" + "a"*80000 + "last")
             assert display.status == "ok" and "124" in display.stdout
             assert await box.reset() == 2
             assert not run.state.workspace["f"].available
+            await context.compact()
+            assert context.summary.relevant_workspace_items == ()
+            assert len(run.state.trajectory) == 7
             assert (await box.execute("print(f)")).error_type == "NameError"
             assert (
                 await box.execute("print(open('inputs/demo.csv').read().strip())")

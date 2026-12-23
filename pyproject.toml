@@ -8,6 +8,11 @@ dependencies = [
     "pydantic>=2.10,<3",
 ]
 
+[project.optional-dependencies]
+tokenizer = [
+    "tiktoken>=0.8,<1",
+]
+
 [dependency-groups]
 dev = ["pytest>=8,<10", "ruff>=0.11"]
 

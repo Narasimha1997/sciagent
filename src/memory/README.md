@@ -2,6 +2,9 @@
 
 Use Python 3.11 or newer. Run `uv sync` and `uv run pytest` from the project root.
 
+For the agent loop, attach the [context manager](../context/README.md) to the same
+run for incremental conversation updates, recall and automatic compaction.
+
 ```python
 from src.memory import ContextBuilder, MemoryStore
 from src.types.actions import AgentStep, ExecuteCode

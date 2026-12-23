@@ -7,7 +7,7 @@ from pydantic import Field, NonNegativeInt, PositiveInt
 from src.memory.knowledge import checked_knowledge, link_sources
 from src.memory.trajectory import TrajectoryStep
 from src.memory.workspace import invalidate, update_inventory
-from src.types.actions import AgentStep, FinalAnswer
+from src.types.actions import AgentStep, FinalAnswer, RecallMemory
 from src.types.memory import (
     FailedApproach,
     KnowledgeDraft,
@@ -85,6 +85,10 @@ class MemoryManager:
         self._state = state
 
     @property
+    def revision(self) -> int:
+        return self._state.revision
+
+    @property
     def state(self) -> WorkingMemory:
         s = self._state
         return s.model_copy(
@@ -107,7 +111,11 @@ class MemoryManager:
 
     def _validate_evidence(self, ids: Iterable[str]) -> None:
         s = self._state
-        known = {step.observation_id for step in s.trajectory}
+        known = {
+            step.observation_id
+            for step in s.trajectory
+            if not isinstance(step.action.action, RecallMemory)
+        }
         for ref in ids:
             if ref not in s.sources and ref not in known:
                 raise ValueError(f"Unknown evidence {ref}")

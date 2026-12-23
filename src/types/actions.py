@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, NonNegativeInt
 
 from src.types.memory import MemoryUpdate, Record, Refs, Text
 
@@ -13,6 +13,13 @@ class ExecuteCode(Record):
 class WebSearch(Record):
     type: Literal["web_search"]
     query: Text
+
+
+class RecallMemory(Record):
+    type: Literal["recall_memory"]
+    ids: Refs = Field(default_factory=tuple)
+    query: Text | None = None
+    offset: NonNegativeInt = Field(default_factory=int)
 
 
 class Claim(Record):
@@ -30,5 +37,5 @@ class FinalAnswer(Record):
 
 class AgentStep(Record):
     memory_update: MemoryUpdate = Field(default_factory=MemoryUpdate)
-    action: ExecuteCode | WebSearch | FinalAnswer
+    action: ExecuteCode | WebSearch | RecallMemory | FinalAnswer
     objective: Text | None = None
