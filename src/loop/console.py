@@ -97,8 +97,10 @@ class ConsoleStream:
         if result.diagnostic:
             self._write(_block(result.diagnostic))
         estimate = " (includes estimates)" if usage.estimated_calls else ""
+        model_calls = "model call" if usage.model_calls == 1 else "model calls"
+        tool_calls = "tool call" if usage.tool_calls == 1 else "tool calls"
         self._write(
-            f"  {usage.elapsed_seconds:.1f}s · {usage.model_calls} model calls · "
-            f"{usage.tool_calls} tool calls · {usage.input_tokens} in / "
-            f"{usage.output_tokens} out tokens{estimate}"
+            f"  {usage.elapsed_seconds:.1f}s · {usage.model_calls} {model_calls} · "
+            f"{usage.tool_calls} {tool_calls} · {usage.input_tokens} input tokens · "
+            f"{usage.output_tokens} output tokens{estimate}"
         )

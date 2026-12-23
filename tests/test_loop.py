@@ -597,7 +597,7 @@ def test_broken_console_does_not_affect_dispatch(store, backend, tmp_path):
 
 
 @pytest.mark.parametrize(
-    "outcome", ["completed", "incomplete", "refusal", "disconnected", "invalid"]
+    "outcome", ["completed", "incomplete", "refusal", "disconnected", "invalid", "read_error"]
 )
 def test_structured_stream_emits_only_objective_before_validation(
     outcome, store, backend, tmp_path
@@ -658,6 +658,8 @@ def test_structured_stream_emits_only_objective_before_validation(
                     previews.append(console.getvalue())
                 if outcome == "disconnected":
                     return
+                if outcome == "read_error":
+                    raise httpx.ReadError("sensitive")
                 part["text"] = text
                 if outcome != "incomplete":
                     yield event(
@@ -710,5 +712,21 @@ def test_structured_stream_emits_only_objective_before_validation(
         assert "Compute 2²" in previews[1] and "print(4)" not in previews[1]
         assert console.getvalue().count("Compute 2²") == 1
     assert backend.executed == (["print(4)"] if outcome == "completed" else [])
-    if outcome in {"completed", "incomplete", "refusal"}:
+    if outcome in {"disconnected", "read_error"}:
+        assert "sensitive" not in console.getvalue()
+        assert result.usage.estimated_calls == 1
+    else:
         assert result.usage.output_tokens == 25 and result.usage.input_tokens == 102
+
+
+def test_console_enabled_on_stderr_and_opt_in(store, capsys):
+    recall = AgentStep.model_validate({"action": {"type": "recall_memory", "ids": ["S1"]}})
+    result = run(
+        AgentLoop(Script(search(), recall, answer("S1")), store, search=Provider(), stream=True)
+    )
+    output = capsys.readouterr()
+    assert result.status == "completed"
+    assert output.out == "" and "Web search" in output.err and "Recall" in output.err
+    assert "obs-2" in output.err and "S1" in output.err
+    run(AgentLoop(Script(answer(unresolved=["gap"])), store))
+    assert capsys.readouterr() == ("", "")

@@ -1,7 +1,14 @@
 from collections.abc import Callable
 from typing import Literal, Protocol, cast, runtime_checkable
 
-from openai import APIConnectionError, APIError, APIStatusError, AsyncOpenAI
+from httpx import TransportError
+from openai import (
+    APIConnectionError,
+    APIError,
+    APIStatusError,
+    AsyncOpenAI,
+    pydantic_function_tool,
+)
 from openai.types.responses import ParsedResponse, Response, ResponseInputParam
 from pydantic import NonNegativeInt
 from pydantic_core import from_json
@@ -44,7 +51,7 @@ class StreamingModel(Protocol):
     ) -> ModelReply: ...
 
 
-def _parsed(response: ParsedResponse[AgentStep], tokens: ModelReply) -> ModelReply:
+def _parsed(response: Response, tokens: ModelReply) -> ModelReply:
     messages = [output for output in response.output if output.type == "message"]
     parts = [part for msg in messages for part in msg.content]
     if any(part.type == "refusal" for part in parts):
@@ -53,9 +60,18 @@ def _parsed(response: ParsedResponse[AgentStep], tokens: ModelReply) -> ModelRep
         response.status == "completed"
         and len(messages) == len(parts) == 1
         and messages[0].status == "completed"
-        and response.output_parsed is not None
+        and parts[0].type == "output_text"
     ):
-        return tokens.model_copy(update={"step": response.output_parsed})
+        try:
+            step = (
+                response.output_parsed
+                if isinstance(response, ParsedResponse)
+                else AgentStep.model_validate_json(parts[0].text)
+            )
+        except ValueError:
+            return tokens.model_copy(update={"error": "invalid"})
+        if isinstance(step, AgentStep):
+            return tokens.model_copy(update={"step": step})
     return tokens.model_copy(update={"error": "invalid"})
 
 
@@ -68,8 +84,6 @@ def _usage(response: Response) -> ModelReply:
 
 
 def _preview(snapshot: str, on_objective: Callable[[str], None]) -> None:
-    if len(snapshot) > 4096:
-        return
     try:
         draft = from_json(snapshot, allow_partial="trailing-strings")
     except ValueError:
@@ -114,7 +128,7 @@ class OpenAIModel:
         except APIStatusError as exc:
             retry = exc.status_code in {408, 409, 429} or exc.status_code >= 500
             return ModelReply(error="transient" if retry else "fatal")
-        except APIConnectionError:
+        except (APIConnectionError, TransportError):
             return ModelReply(error="transient")
         except APIError:
             return ModelReply(error="fatal")
@@ -143,18 +157,32 @@ class OpenAIModel:
         self, context: ModelContext, max_output_tokens: int, on_objective: Callable[[str], None]
     ) -> ModelReply:
         refused = False
-        async with self.client.responses.stream(
+        # Defer validation until the terminal event so malformed drafts still report usage.
+        schema = pydantic_function_tool(AgentStep)["function"]["parameters"]
+        stream = await self.client.responses.create(
             model=self.model,
             input=cast(ResponseInputParam, context.as_input()),
-            text_format=AgentStep,
+            text={
+                "format": {
+                    "type": "json_schema",
+                    "name": "AgentStep",
+                    "strict": True,
+                    "schema": schema,
+                }
+            },
             max_output_tokens=max_output_tokens,
+            stream=True,
             store=False,
-        ) as stream:
+        )
+        snapshot = ""
+        async with stream:
             async for event in stream:
                 if event.type in ("response.refusal.delta", "response.refusal.done"):
                     refused = True
                 elif event.type == "response.output_text.delta" and not refused:
-                    _preview(event.snapshot, on_objective)
+                    if len(snapshot) < 4096:
+                        snapshot += event.delta[: 4096 - len(snapshot)]
+                        _preview(snapshot, on_objective)
                 elif event.type in (
                     "response.completed",
                     "response.incomplete",

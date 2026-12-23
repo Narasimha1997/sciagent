@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import sqlite3
+import sys
 from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from time import monotonic
@@ -64,7 +65,7 @@ class AgentLoop:
         search: Search | None = None,
         inputs: Iterable[InputFile] = (),
         checker: Reviewer | None = None,
-        stream: TextIO | None = None,
+        stream: TextIO | bool = False,
         on_event: Callable[[LoopEvent], None] | None = None,
         clock: Callable[[], float] = monotonic,
     ):
@@ -79,7 +80,7 @@ class AgentLoop:
         self.search = search
         self.inputs = {item.filename: item for item in inputs}
         self.checker = checker
-        self.stream = stream
+        self.stream = (sys.stderr if stream else None) if isinstance(stream, bool) else stream
         self.on_event = on_event
         self.clock = clock
 

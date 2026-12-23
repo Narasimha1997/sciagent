@@ -1,7 +1,6 @@
 import argparse
 import asyncio
 import os
-import sys
 from pathlib import Path
 
 from openai import AsyncOpenAI
@@ -10,12 +9,12 @@ from src.loop import AgentLoop, Budget, OpenAIModel, RunRequest
 from src.memory import MemoryStore
 
 
-async def main(*, stream: bool = True):
+async def main(*, stream: bool = True) -> None:
     Path("data").mkdir(exist_ok=True)
     async with AsyncOpenAI() as client:
         with MemoryStore("data/runs.sqlite3") as store:
             model = OpenAIModel(client, os.environ["OPENAI_MODEL"])
-            loop = AgentLoop(model, store, stream=sys.stderr if stream else None)
+            loop = AgentLoop(model, store, stream=stream)
             request = RunRequest(
                 objective="Find all real roots of x^4 - 5*x^2 + 4 and justify completeness.",
                 constraints=("Use exact rational arithmetic.",),

@@ -47,6 +47,34 @@ a `ModelReply` containing a typed step or an error and usage. The
 [scripted tests](../../tests/test_loop.py) run offline with `uv run pytest tests/test_loop.py`.
 Set `AGENT_MATH_DOCKER_TESTS=1` to include the real SageMath test.
 
+## Live console
+
+From the project root, run `uv run python main_test.py` with the model environment
+variables above. The example streams progress to stderr and prints the final
+`RunResult` as JSON on stdout. To watch the run while saving its result, use
+
+```sh
+uv run python main_test.py > result.json
+```
+
+Use `--no-stream` for JSON alone. Library callers opt in with
+`AgentLoop(model, store, stream=True)`. Pass an open text file or `io.StringIO()`
+as `stream` to send the same updates to another destination.
+
+Each turn shows the model request, its public objective, the validated action,
+and the committed result with its observation ID, status and duration. Search
+queries, recall requests, retries, errors, artifacts and strategy changes appear
+as they occur. A final summary shows the reviewed answer or partial findings,
+evidence, open questions and usage.
+
+`OpenAIModel` uses the Responses API event stream when this option is enabled.
+Only the public objective is previewed during generation. The controller waits
+for a complete validated step before dispatch. Custom models implementing only
+`decide` display the objective once the decision arrives. Private reasoning and
+raw provider events are excluded. The sandbox returns output when each cell
+finishes. Long blocks are shortened for display without changing stored results.
+Treat captured logs as private since they can contain code, inputs and results.
+
 ## Host options
 
 - Pass `factory=None` to disable code execution. Supply `inputs` as host-owned
