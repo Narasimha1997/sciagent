@@ -36,6 +36,6 @@ class FinalAnswer(Record):
 
 
 class AgentStep(Record):
+    objective: Text | None = None
     memory_update: MemoryUpdate = Field(default_factory=MemoryUpdate)
     action: ExecuteCode | WebSearch | RecallMemory | FinalAnswer
-    objective: Text | None = None

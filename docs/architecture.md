@@ -1,6 +1,6 @@
 # Agent Math architecture
 
-**Status** — Proposed design for the first implementation. The directories under `src/` are currently empty. This document describes the intended behavior and the checks that would demonstrate it.
+**Status** — The [agent loop](../src/loop/README.md), [context manager](../src/context/README.md), [working memory](../src/memory/README.md) and [scientific sandbox](../src/sandbox/README.md) are implemented. The host can supply search and task-specific verification adapters. This document also covers planned capabilities.
 
 A research run starts with a question and ends with an answer or a record of what remains unresolved. The agent can search the web, write Python, use SageMath, and revise its approach after observing results. A reader should be able to trace a mathematical claim back to the calculation, inputs, assumptions, and checks that support it.
 

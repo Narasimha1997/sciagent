@@ -5,8 +5,10 @@ from typing import Self
 
 from src.memory.trajectory import TrajectoryStep
 from src.memory.working import MemoryManager, WorkingMemory
+from src.types.events import LoopEvent
 from src.types.memory import Task
 from src.types.observations import Observation
+from src.types.state import AgentState
 
 
 class StaleMemoryError(RuntimeError):
@@ -22,6 +24,14 @@ class MemoryStore:
                 run_id TEXT PRIMARY KEY,
                 revision INTEGER NOT NULL,
                 snapshot TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS loop_events (
+                run_id TEXT NOT NULL REFERENCES memory_runs(run_id),
+                sequence INTEGER NOT NULL,
+                revision INTEGER NOT NULL,
+                event TEXT NOT NULL,
+                checkpoint TEXT NOT NULL,
+                PRIMARY KEY (run_id, sequence)
             );
             CREATE TABLE IF NOT EXISTS memory_steps (
                 run_id TEXT NOT NULL REFERENCES memory_runs(run_id),
@@ -124,3 +134,41 @@ class MemoryStore:
         if row is None:
             raise KeyError(observation_id)
         return Observation.model_validate_json(row[0])
+
+    def save_event(self, event: LoopEvent, state: AgentState, revision: int) -> None:
+        if event.run_id != state.run_id or event.sequence != state.sequence:
+            raise ValueError("Event and checkpoint do not match")
+        with self._db:
+            result = self._db.execute(
+                """INSERT INTO loop_events
+                   SELECT run_id, ?, revision, ?, ? FROM memory_runs
+                   WHERE run_id = ? AND revision = ? AND ? =
+                   (SELECT COALESCE(MAX(sequence), 0) + 1 FROM loop_events WHERE run_id = ?)""",
+                (
+                    event.sequence,
+                    event.model_dump_json(),
+                    state.model_dump_json(),
+                    event.run_id,
+                    revision,
+                    event.sequence,
+                    event.run_id,
+                ),
+            )
+            if result.rowcount != 1:
+                raise StaleMemoryError("Run changed during event commit")
+
+    def events(self, run_id: str) -> tuple[LoopEvent, ...]:
+        rows = self._db.execute(
+            "SELECT event FROM loop_events WHERE run_id = ? ORDER BY sequence", (run_id,)
+        )
+        return tuple(LoopEvent.model_validate_json(row[0]) for row in rows)
+
+    def checkpoint(self, run_id: str, sequence: int | None = None) -> AgentState:
+        row = self._db.execute(
+            """SELECT checkpoint FROM loop_events WHERE run_id = ?
+               AND (? IS NULL OR sequence = ?) ORDER BY sequence DESC LIMIT 1""",
+            (run_id, sequence, sequence),
+        ).fetchone()
+        if row is None:
+            raise KeyError(run_id)
+        return AgentState.model_validate_json(row[0])

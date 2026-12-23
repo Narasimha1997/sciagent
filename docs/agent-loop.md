@@ -2,7 +2,7 @@
 
 [Architecture](architecture.md) · [Scientific sandbox](sandbox.md)
 
-The controller runs a bounded sequence of model decisions and observations. CodeAct means the model can express a calculation as a Python program. The controller still owns web access, evidence storage, execution permissions, and termination. This is a proposed implementation contract.
+The controller runs a bounded sequence of model decisions and observations. CodeAct means the model can express a calculation as a Python program. The controller still owns web access, evidence storage, execution permissions, and termination. See the [implemented loop and usage guide](../src/loop/README.md) for current defaults, recovery and available adapters.
 
 ## Public contract
 

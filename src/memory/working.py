@@ -1,6 +1,6 @@
 from collections.abc import Iterable
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypedDict
 
 from pydantic import Field, NonNegativeInt, PositiveInt
 
@@ -79,6 +79,14 @@ def _change_task(
     return tuple(tasks.values())
 
 
+class _Update(TypedDict):
+    plan: tuple[SubTask, ...]
+    knowledge: dict[str, KnowledgeEntry]
+    sources: dict[str, Source]
+    failures: tuple[FailedApproach, ...]
+    pending: AgentStep | None
+
+
 class MemoryManager:
     def __init__(self, store: "MemoryStore", state: WorkingMemory):
         self._store = store
@@ -140,16 +148,19 @@ class MemoryManager:
         self._commit(plan=_change_task(self._state.plan, task_id, status, ids))
 
     def apply(self, update: MemoryUpdate) -> None:
-        self._apply(update, None)
+        self._commit(**self._prepare(update, None))
 
-    def begin(self, decision: AgentStep) -> int:
+    def validate_step(self, decision: AgentStep) -> _Update:
         if isinstance(decision.action, FinalAnswer):
             for claim in decision.action.claims:
                 self._validate_evidence(claim.evidence_ids)
-        self._apply(decision.memory_update, decision)
+        return self._prepare(decision.memory_update, decision)
+
+    def begin(self, decision: AgentStep) -> int:
+        self._commit(**self.validate_step(decision))
         return len(self._state.trajectory) + 1
 
-    def _apply(self, update: MemoryUpdate, pending: AgentStep | None) -> None:
+    def _prepare(self, update: MemoryUpdate, pending: AgentStep | None) -> _Update:
         s = self._state
         if s.pending is not None:
             raise ValueError("An action is still pending")
@@ -188,7 +199,7 @@ class MemoryManager:
                 raise ValueError("Unknown failure step")
             failures.append(FailedApproach(id=f"F{len(failures) + 1}", **failure.model_dump()))
 
-        self._commit(
+        return _Update(
             plan=plan,
             knowledge=knowledge,
             sources=sources,
@@ -205,6 +216,7 @@ class MemoryManager:
         output_tokens: int = 0,
         workspace: Iterable[WorkspaceItem] = (),
         session_lost: bool = False,
+        sources: Iterable[Source] = (),
     ) -> TrajectoryStep:
         s = self._state
         if s.pending is None:
@@ -223,7 +235,13 @@ class MemoryManager:
             output_tokens=output_tokens,
         )
         inventory = update_inventory(s.workspace, workspace, s.session_generation, number)
+        registered = s.sources.copy()
+        for source in sources:
+            if source.id != f"S{len(registered) + 1}":
+                raise ValueError("Unexpected source ID")
+            registered[source.id] = source
         self._commit(
+            sources=registered,
             pending=None,
             trajectory=(*s.trajectory, step),
             workspace=invalidate(inventory) if session_lost else inventory,
