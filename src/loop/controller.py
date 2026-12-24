@@ -13,7 +13,7 @@ from src.context import ContextBudgetError, ContextManager, ContextPolicy, Model
 from src.context.budget import TokenCounter, byte_count
 from src.context.renderer import data
 from src.loop.budget import LoopPolicy, allowance, charge, exhausted
-from src.loop.console import ConsoleStream
+from src.loop.console import ConsoleStream, RunView
 from src.loop.evaluator import Reviewer, evaluate, fingerprint
 from src.loop.executor import Executor, SandboxFactory, sandbox_factory
 from src.loop.model import INSTRUCTIONS, Model, ModelReply, StreamingModel
@@ -70,6 +70,7 @@ class AgentLoop:
         inputs: Iterable[InputFile] = (),
         checker: Reviewer | None = None,
         stream: TextIO | bool = False,
+        view: RunView | None = None,
         on_event: Callable[[LoopEvent], None] | None = None,
         clock: Callable[[], float] = monotonic,
     ):
@@ -86,6 +87,7 @@ class AgentLoop:
         self.inputs = {item.filename: item for item in inputs}
         self.checker = checker
         self.stream = (sys.stderr if stream else None) if isinstance(stream, bool) else stream
+        self.view = view
         self.on_event = on_event
         self.clock = clock
 
@@ -146,7 +148,9 @@ class _Run:
             host.documents,
             host.checker,
         )
-        self.console = ConsoleStream(host.stream) if host.stream is not None else None
+        self.console: RunView | None = host.view
+        if self.console is None and host.stream is not None:
+            self.console = ConsoleStream(host.stream)
         self.context: ContextManager
         self.diagnostic: str | None = None
 

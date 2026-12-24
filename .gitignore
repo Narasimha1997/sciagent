@@ -5,3 +5,5 @@ __pycache__/
 *.py[cod]
 data/*.sqlite3*
 data/runs/
+data/uploads/
+data/tls/

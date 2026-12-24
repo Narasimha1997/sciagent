@@ -25,6 +25,7 @@ class Task(Record):
     constraints: Refs = ()
     success_criteria: Refs = ()
     required_outputs: Refs = ()
+    background: Refs = ()
 
 
 class SubTask(Record):

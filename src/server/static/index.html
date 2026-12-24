@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>sciagent</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <main id="login" class="login" hidden>
+    <form id="login-form">
+      <h1>sciagent</h1>
+      <p>Open the link printed in the server's terminal, or paste its access token here.</p>
+      <label for="token">Access token</label>
+      <input id="token" type="password" autocomplete="current-password" required>
+      <p id="login-error" class="error" role="alert" hidden></p>
+      <button class="primary" type="submit">Sign in</button>
+    </form>
+  </main>
+
+  <div id="app" class="app" hidden>
+    <aside id="sidebar" class="sidebar" aria-label="Sessions">
+      <div class="brand">sciagent</div>
+      <button id="new-session" class="wide" type="button">New session</button>
+      <nav id="sessions" class="sessions" aria-label="Research sessions"></nav>
+      <footer class="sidebar-foot">
+        <div id="connection" class="muted"></div>
+        <button id="logout" class="link" type="button">Sign out</button>
+      </footer>
+    </aside>
+    <div id="scrim" class="scrim" hidden></div>
+
+    <section class="main" id="main">
+      <header class="topbar">
+        <button id="menu" class="icon menu" type="button" aria-label="Show sessions">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg>
+        </button>
+        <h1 id="title"></h1>
+        <button id="rename" class="link" type="button" hidden>Rename</button>
+        <button id="delete" class="link danger" type="button" hidden>Delete</button>
+      </header>
+
+      <div id="scroll" class="scroll">
+        <div id="timeline" class="timeline"></div>
+      </div>
+
+      <form id="composer" class="composer">
+        <p id="composer-error" class="error" role="alert" hidden></p>
+        <ul id="files" class="files" aria-label="Session files"></ul>
+        <label class="sr-only" for="question">Question</label>
+        <textarea id="question" rows="2" maxlength="8000"
+          placeholder="Ask a mathematical or scientific question"></textarea>
+        <div class="controls">
+          <button id="attach" type="button">Add files</button>
+          <input id="picker" type="file" multiple hidden>
+          <label class="check"><input id="web-search" type="checkbox" checked> Web search</label>
+          <label class="check" title="Accept an answer only if every claim passes an automated check">
+            <input id="strict" type="checkbox"> Strict checks</label>
+          <label class="check" title="Give the agent the last three questions and answers in this session">
+            <input id="history" type="checkbox" checked> Use earlier answers</label>
+          <span class="spacer"></span>
+          <button id="stop" type="button" hidden>Stop</button>
+          <button id="send" class="primary" type="submit">Ask</button>
+        </div>
+      </form>
+      <div id="drop" class="drop" hidden>Drop files to add them to this session</div>
+    </section>
+  </div>
+
+  <dialog id="dialog">
+    <form method="dialog">
+      <h2 id="dialog-title"></h2>
+      <p id="dialog-text"></p>
+      <input id="dialog-input" type="text" maxlength="120" aria-labelledby="dialog-title">
+      <div class="controls">
+        <span class="spacer"></span>
+        <button value="cancel" type="submit" formnovalidate>Cancel</button>
+        <button id="dialog-ok" class="primary" value="ok" type="submit"></button>
+      </div>
+    </form>
+  </dialog>
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

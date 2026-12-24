@@ -134,6 +134,17 @@ class MemoryStore:
         ).fetchone()
         return Document.model_validate_json(row[0]) if row else None
 
+    def delete(self, run_id: str) -> None:
+        with self._db:
+            for table in (
+                "model_failures",
+                "memory_documents",
+                "memory_steps",
+                "loop_events",
+                "memory_runs",
+            ):
+                self._db.execute(f"DELETE FROM {table} WHERE run_id = ?", (run_id,))
+
     def load(self, run_id: str) -> WorkingMemory:
         row = self._db.execute(
             "SELECT snapshot FROM memory_runs WHERE run_id = ?", (run_id,)

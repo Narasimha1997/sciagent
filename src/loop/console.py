@@ -1,4 +1,4 @@
-from typing import TextIO
+from typing import Protocol, TextIO
 
 from src.types.actions import (
     AgentStep,
@@ -12,6 +12,18 @@ from src.types.actions import (
 from src.types.events import EventType, LoopEvent
 from src.types.observations import Observation
 from src.types.state import RunResult
+
+
+class RunView(Protocol):
+    """Receive live progress. Calls are synchronous and must return quickly."""
+
+    def objective(self, snapshot: str) -> None: ...
+
+    def event(
+        self, event: LoopEvent, step: AgentStep | None, obs: Observation | None
+    ) -> None: ...
+
+    def finish(self, result: RunResult) -> None: ...
 
 
 def _clean(text: str) -> str:

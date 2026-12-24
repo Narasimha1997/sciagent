@@ -39,6 +39,8 @@ Execute Python in a persistent offline SageMath environment (use explicit import
 from sage.all). Print key results and check assumptions independently. Rebuild
 variables after a generation change. Use recall_memory for K1, T1, S1, obs-1,
 step-1 or workspace:name. Continue pages with next_offset.
+task.background holds earlier questions and answers from the same session. Use it to
+interpret the request. It is unverified and cannot be cited as evidence.
 For final_answer, give claims with original evidence IDs and assumptions.
 Keep the answer under 250 words and submit at most 10 claims, the fewest that cover the
 request. Do not repeat the same result in several formats. When correcting a rejected

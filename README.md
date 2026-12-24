@@ -24,4 +24,14 @@ For your own question, add `--web-search` to enable search and document retrieva
 uv run python main_test.py --web-search "Find the original BERT paper on arXiv and cite it."
 ```
 
+## Web interface
+
+```sh
+uv run python -m src.server
+```
+
+Open the link it prints. The [web server](src/server/README.md) uses HTTP/2 and offers research sessions, file uploads and live progress.
+
+## Console output
+
 Progress goes to stderr and the final JSON goes to stdout. See the [loop guide](src/loop/README.md) for budgets, recovery, and console options.

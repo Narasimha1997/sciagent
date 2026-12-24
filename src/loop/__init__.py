@@ -1,4 +1,5 @@
 from src.loop.budget import LoopPolicy, Pricing
+from src.loop.console import RunView
 from src.loop.controller import AgentLoop
 from src.loop.model import Model, ModelReply, OpenAIModel
 from src.types.events import EventType, LoopEvent
@@ -18,6 +19,7 @@ __all__ = [
     "RunRequest",
     "RunResult",
     "RunStatus",
+    "RunView",
     "SearchHit",
     "StopReason",
 ]
