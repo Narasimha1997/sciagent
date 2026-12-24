@@ -10,6 +10,8 @@ uv run python -m src.server
 
 Open the link printed in the terminal. It contains the access token. The certificate is self-signed, so the browser warns the first time. Build the [sandbox image](../sandbox/README.md) first if you want to run code.
 
+To run it in a container, see the [Docker deployment](../../docker/README.md).
+
 | Option | Default | Purpose |
 | --- | --- | --- |
 | `--host`, `--port` | `127.0.0.1`, `8765` | Listening address |

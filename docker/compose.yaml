@@ -1,0 +1,23 @@
+name: sciagent
+services:
+  server:
+    image: agent-math-server:local
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    # A fixed name keeps the self-signed certificate valid when the container is replaced.
+    hostname: sciagent
+    init: true
+    restart: unless-stopped
+    # Active runs need time to remove their sandbox containers.
+    stop_grace_period: 30s
+    # Reachable from this machine only.
+    ports: ["127.0.0.1:8765:8765"]
+    env_file: .env
+    group_add: ["${DOCKER_GID:?Set DOCKER_GID in docker/.env}"]
+    volumes:
+      # The server starts sandbox containers. This access amounts to root on the host.
+      - /var/run/docker.sock:/var/run/docker.sock
+      - data:/app/data
+volumes:
+  data:
