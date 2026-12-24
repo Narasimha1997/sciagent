@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 import sqlite3
+from datetime import UTC, datetime
 from io import StringIO
 
 import httpx
@@ -23,6 +24,7 @@ from src.memory import MemoryStore
 from src.sandbox import SandboxConfig, SandboxManager
 from src.sandbox.backends.base import Cell
 from src.types.actions import AgentStep
+from src.types.memory import Document
 
 
 class Script:
@@ -48,7 +50,7 @@ def code(text="print(4)", **update):
     )
 
 
-def answer(*ids, text="Four", unresolved=()):
+def answer(*ids, text="Four", limitations=(), unresolved=(), **update):
     claims = [{"statement": text, "evidence_ids": ids}] if ids else []
     return AgentStep.model_validate(
         {
@@ -56,14 +58,18 @@ def answer(*ids, text="Four", unresolved=()):
                 "type": "final_answer",
                 "answer": text,
                 "claims": claims,
+                "limitations": limitations,
                 "unresolved": unresolved,
-            }
+            },
+            "memory_update": update,
         }
     )
 
 
-def search(query="square"):
-    return AgentStep.model_validate({"action": {"type": "web_search", "query": query}})
+def search(query="square", **update):
+    return AgentStep.model_validate(
+        {"action": {"type": "web_search", "query": query}, "memory_update": update}
+    )
 
 
 class Provider:
@@ -175,6 +181,167 @@ def test_search_only_and_invalid_citations(store):
     assert store.load(result.run_id).sources["S1"].url == "https://example.org"
     assert len(store.load(result.run_id).trajectory) == 3
     assert all(m.role == "user" for m in script.views[1].messages if "Ignore" in m.content)
+
+
+def test_passage_and_calculation_survive_redundant_retrieval_ids(store, backend, tmp_path):
+    class Reader:
+        async def fetch(self, source, *, pdf):
+            assert pdf
+            return Document(
+                source_id=source.id,
+                url=source.url,
+                format="pdf",
+                pages=("Two squared is four.", "Additional details."),
+                retrieved_at=datetime.now(UTC),
+            )
+
+    def read(page):
+        return AgentStep.model_validate(
+            {"action": {"type": "read_pdf", "source_id": "S1", "page": page}}
+        )
+
+    recall = AgentStep.model_validate(
+        {"action": {"type": "recall_memory", "ids": ["S2", "obs-2"]}}
+    )
+    final = AgentStep.model_validate(
+        {
+            "action": {
+                "type": "final_answer",
+                "answer": "Four",
+                "claims": [
+                    {
+                        "statement": "The paper states four.",
+                        "evidence_ids": ["S2", "obs-2", "obs-4", "obs-5"],
+                    },
+                    {"statement": "The calculation gives four.", "evidence_ids": ["obs-3"]},
+                ],
+            }
+        }
+    )
+    script = Script(search(), read(1), code(), recall, read(2), final)
+    checked = []
+
+    def check(memory, proposed):
+        checked.append(tuple(claim.evidence_ids for claim in proposed.claims))
+
+    result = run(
+        controller(
+            script,
+            store,
+            backend,
+            tmp_path,
+            search=Provider(),
+            documents=Reader(),
+            checker=check,
+        ),
+        limits=Budget(max_model_calls=6),
+    )
+    assert result.status == "completed", result
+    assert checked == [(("S2",), ("obs-3",))]
+    assert result.evidence_ids == ("S2", "obs-3") and result.citations[0].location.page == 1
+    assert store.load(result.run_id).trajectory[-1].action.action == result.answer
+    assert backend.executed == ["print(4)"]
+
+
+def test_retrieval_cleanup_preserves_invalid_references(store, backend, tmp_path):
+    recall = AgentStep.model_validate({"action": {"type": "recall_memory", "ids": ["S1"]}})
+    script = Script(
+        search(),
+        recall,
+        code("error"),
+        answer("obs-2"),
+        answer("S1", "obs-1", "obs-99"),
+        answer("S1", "obs-2", "obs-3"),
+        answer("S1", "obs-1", "obs-2"),
+    )
+    result = run(controller(script, store, backend, tmp_path, search=Provider()))
+    assert result.status == "completed", result
+    assert (
+        "Unknown evidence obs-2. Replace the recall ID" in script.views[4].messages[-1].content
+    )
+    assert "Unknown evidence obs-99" in script.views[5].messages[-1].content
+    assert "Unsuccessful observation obs-3" in script.views[6].messages[-1].content
+    assert result.evidence_ids == ("S1",)
+
+
+@pytest.mark.parametrize(
+    "update",
+    [
+        {"completed_subtasks": ["T2: Verified the calculation"]},
+        {"new_knowledge": [{"statement": "Four", "depends_on": ["K1"]}]},
+    ],
+)
+def test_review_on_last_call_with_invalid_memory_refs(store, backend, tmp_path, update):
+    output = StringIO()
+    script = Script(
+        search(new_subtasks=["Find source", "Compute"]),
+        code(completed_subtasks=["Find source"]),
+        answer("S1", "obs-2", new_subtasks=["Discard me"], **update),
+    )
+    result = run(
+        controller(script, store, backend, tmp_path, search=Provider(), stream=output),
+        limits=Budget(max_model_calls=3),
+    )
+    assert result.status == "completed", result
+    assert result.usage.model_calls == 3 and backend.executed == ["print(4)"]
+    assert set(result.evidence_ids) == {"S1", "obs-2"}
+    state = store.load(result.run_id)
+    assert [task.status for task in state.plan] == ["completed", "pending"]
+    assert state.trajectory[1].action.memory_update.completed_subtasks == ("T1",)
+    assert not state.knowledge
+    assert sum(e.kind == "memory_update_skipped" for e in store.events(result.run_id)) == 1
+    assert "Memory update skipped" in output.getvalue()
+
+
+def test_invalid_memory_refs_do_not_bypass_evidence_or_reviewer(store):
+    script = Script(
+        search(),
+        answer("S99", completed_subtasks=["T9"]),
+        answer("S1", completed_subtasks=["T9"]),
+        answer("S1", text="Four by multiplication"),
+    )
+
+    def verify(memory, proposed):
+        if "multiplication" not in proposed.answer:
+            return "Explain the multiplication."
+
+    result = run(AgentLoop(script, store, search=Provider(), factory=None, checker=verify))
+    assert result.status == "completed", result
+    assert "Unknown evidence S99" in script.views[2].messages[-1].content
+    assert store.observation(result.run_id, "obs-2").content == "Explain the multiplication."
+    assert result.answer.answer == "Four by multiplication"
+
+
+def test_invalid_update_cannot_silently_drop_assumptions(store):
+    script = Script(
+        search(),
+        answer(
+            "S1",
+            completed_subtasks=["T9"],
+            new_knowledge=[{"statement": "Positive input", "kind": "assumption"}],
+        ),
+        answer("S1", text="Corrected"),
+    )
+    result = run(AgentLoop(script, store, search=Provider(), factory=None))
+    assert "Unknown subtask" in script.views[2].messages[-1].content
+    assert result.answer.answer == "Corrected"
+    assert not store.load(result.run_id).knowledge
+
+
+def test_ambiguous_completion_and_unknown_dependencies_request_correction(
+    store, backend, tmp_path
+):
+    script = Script(
+        search(new_subtasks=["Check", "Check"]),
+        code(completed_subtasks=["Check"]),
+        code(new_knowledge=[{"statement": "Four", "depends_on": ["S1"]}]),
+        answer("S1", completed_subtasks=["T2"]),
+    )
+    result = run(controller(script, store, backend, tmp_path, search=Provider()))
+    assert result.status == "completed" and not backend.executed
+    assert "T1, T2" in script.views[2].messages[-1].content
+    assert "depends_on" in script.views[3].messages[-1].content
+    assert [t.status for t in store.load(result.run_id).plan] == ["pending", "completed"]
 
 
 def test_unavailable_and_invalid_decisions_no_dispatch(store, backend, tmp_path):
@@ -455,6 +622,38 @@ def test_review_and_custom_check_require_correction(store, tmp_path, backend):
     assert "Result" in store.observation(result.run_id, "obs-3").content
     assert "multiplication" in store.observation(result.run_id, "obs-4").content
     assert backend.executed == ["print(4)"]
+
+
+def test_scope_limitations_preserve_review_and_completion(store, tmp_path, backend):
+    caveat = "This worked example does not measure population variance."
+    output = StringIO()
+    script = Script(
+        code(),
+        answer("obs-1", limitations=[caveat]),
+        answer("obs-1", text="Result 4", limitations=[caveat]),
+    )
+    result = run(
+        controller(script, store, backend, tmp_path, stream=output),
+        required_outputs=("Result",),
+    )
+    assert store.observation(result.run_id, "obs-2").status == "rejected"
+    assert result.status == "completed" and result.stop_reason == "objective_met"
+    assert result.answer.limitations == (caveat,)
+    assert not result.unresolved and not result.answer.unresolved
+    assert store.checkpoint(result.run_id).result == result
+    assert "Limitations" in output.getvalue() and caveat in output.getvalue()
+    assert "Unresolved" not in output.getvalue()
+
+
+def test_missing_result_stays_partial_alongside_limitations(store, tmp_path, backend):
+    script = Script(
+        code(),
+        answer("obs-1", limitations=["Small sample"], unresolved=["Missing source"]),
+    )
+    result = run(controller(script, store, backend, tmp_path))
+    assert result.status == "partial" and result.stop_reason == "insufficient_evidence"
+    assert result.answer.limitations == ("Small sample",)
+    assert result.unresolved == result.answer.unresolved == ("Missing source",)
 
 
 def test_partial_returns_evidence_and_open_tasks(store, tmp_path, backend):

@@ -18,6 +18,7 @@ class LoopPolicy(Record):
     max_tokens_per_call: PositiveInt = 4096
     model_timeout: PositiveFloat = 120
     search_timeout: PositiveFloat = 30
+    document_timeout: PositiveFloat = 30
     search_limit: PositiveInt = 5
     max_retries: NonNegativeInt = 2
     retry_delay: NonNegativeFloat = 0.5

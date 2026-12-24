@@ -75,6 +75,25 @@ def test_lazy_and_rejected(tmp_path):
     asyncio.run(exercise())
 
 
+@pytest.mark.parametrize("truncated", [False, True])
+def test_incomplete_inventory_distinguishes_output_clipping(tmp_path, truncated):
+    class Incomplete(Fake):
+        def execute(self, code, timeout):
+            return Cell(
+                success=True, stdout="4", stderr="", incomplete=True, truncated=truncated
+            )
+
+    async def exercise():
+        async with sandbox(tmp_path, backend=Incomplete) as box:
+            result = await box.execute("print(4)")
+            assert (await box.inspect()).truncated
+            assert result.truncated is truncated
+            status = "truncated" if truncated else "complete"
+            assert f"Captured output is {status}." in result.observation().content
+
+    asyncio.run(exercise())
+
+
 def test_serial_execution_memory_and_history(tmp_path):
     async def exercise(run):
         async with sandbox(tmp_path, memory=run) as box:

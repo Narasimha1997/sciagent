@@ -4,7 +4,7 @@ from enum import StrEnum
 from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveFloat, PositiveInt
 
 from src.types.actions import FinalAnswer
-from src.types.memory import Record, Refs, Task, Text
+from src.types.memory import Citation, Record, Refs, Task, Text
 
 
 class RunStatus(StrEnum):
@@ -75,6 +75,7 @@ class RunResult(Record):
     unresolved: Refs
     artifact_ids: Refs
     usage: Usage
+    citations: tuple[Citation, ...] = ()
     diagnostic: str | None = None
 
 

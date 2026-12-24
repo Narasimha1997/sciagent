@@ -1,6 +1,13 @@
 from typing import TextIO
 
-from src.types.actions import AgentStep, ExecuteCode, RecallMemory, WebSearch
+from src.types.actions import (
+    AgentStep,
+    DocumentAction,
+    ExecuteCode,
+    ReadPDF,
+    RecallMemory,
+    WebSearch,
+)
 from src.types.events import EventType, LoopEvent
 from src.types.observations import Observation
 from src.types.state import RunResult
@@ -58,6 +65,18 @@ class ConsoleStream:
                 self._write(f"  Sandbox · Python\n{_block(action.code)}")
             elif isinstance(action, WebSearch):
                 self._write(f"  Web search\n{_block(action.query)}")
+            elif isinstance(action, DocumentAction):
+                label = action.type.replace("_", " ").capitalize().replace("pdf", "PDF")
+                page = (
+                    f" · page {action.page}"
+                    if isinstance(action, ReadPDF) and action.page
+                    else ""
+                )
+                self._write(
+                    f"  {label} · {_clean(action.source_id)}{page} · offset {action.offset}"
+                )
+                if action.query:
+                    self._write(_block(action.query))
             elif isinstance(action, RecallMemory):
                 refs = ", ".join(action.ids)
                 query = f"query={action.query!r}" if action.query else ""
@@ -78,6 +97,7 @@ class ConsoleStream:
         elif kind in (
             EventType.MODEL_FAILED,
             EventType.DECISION_REJECTED,
+            EventType.MEMORY_UPDATE_SKIPPED,
             EventType.REFLECTION_TRIGGERED,
         ):
             label = kind.value.replace("_", " ").capitalize()
@@ -88,12 +108,23 @@ class ConsoleStream:
         self._write(f"\n[{result.status.value}] {result.stop_reason.value}")
         if result.answer:
             self._write("  Answer\n" + _block(result.answer.answer))
+            if result.answer.limitations:
+                self._write("  Limitations\n" + _block("\n".join(result.answer.limitations)))
         elif result.findings:
             self._write("  Findings\n" + _block("\n".join(result.findings)))
         if result.unresolved:
             self._write("  Unresolved\n" + _block("\n".join(result.unresolved)))
         if result.evidence_ids:
             self._write("  Evidence\n" + _block(", ".join(result.evidence_ids)))
+        if result.citations:
+            self._write("  Sources")
+            for source in result.citations:
+                location = ""
+                if source.location:
+                    if source.location.page:
+                        location += f", p. {source.location.page}"
+                    location += f", passage {source.location.passage}"
+                self._write(_block(f"[{source.id}] {source.title}{location}\n{source.url}"))
         if result.diagnostic:
             self._write(_block(result.diagnostic))
         estimate = " (includes estimates)" if usage.estimated_calls else ""

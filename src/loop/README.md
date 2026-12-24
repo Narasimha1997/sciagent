@@ -50,7 +50,9 @@ Set `AGENT_MATH_DOCKER_TESTS=1` to include the real SageMath test.
 ## Live console
 
 From the project root, run `uv run python main_test.py` with the model environment
-variables above. The example streams progress to stderr and prints the final
+variables above. The default example uses DDGS to find the Transformer paper,
+reads the PDF and runs a scaled dot-product attention experiment in the SageMath sandbox.
+It streams progress to stderr and prints the final
 `RunResult` as JSON on stdout. To watch the run while saving its result, use
 
 ```sh
@@ -80,9 +82,15 @@ Treat captured logs as private since they can contain code, inputs and results.
 - Pass `factory=None` to disable code execution. Supply `inputs` as host-owned
   `InputFile` objects and select them by filename in `RunRequest.input_files`.
   Code reads the selected files under `inputs/`.
-- Search is disabled by default. Pass `search=provider` implementing
-  `async search(query, limit)` returning a sequence of `SearchHit` objects.
-  The host assigns source IDs and commits snippets with the observation.
+- Search is opt-in for custom questions and library callers. Enable [DDGS](../web/README.md) with
+  `--web-search` or pass `search=DDGSSearch()` from `src.web`. A custom provider
+  implements `async search(query, limit)` and returns a sequence of `SearchHit`
+  objects. The host commits sources and observations together. The final
+  `RunResult.citations` resolves source IDs to the stored titles and URLs.
+- To read search results, pass `documents=DocumentReader()` from `src.web`.
+  [Document actions](../web/README.md#reading-documents) return citable passages
+  and preserve page references in `RunResult.citations`. The host stores the
+  full extracted text in SQLite for subsequent local searches.
 - The [context manager](../context/README.md) handles memory recall, current
   workspace generation and compaction. Configure `context_policy` and
   `count_tokens` for your model. Reserve space for the schema and output.
@@ -92,9 +100,27 @@ Treat captured logs as private since they can contain code, inputs and results.
   a correction string for another attempt or `None` to accept. The built-in
   review checks claim references, conflicting records, stated assumptions and
   required output labels. It cannot establish the mathematical truth of a
-  free-form answer. A proposal with unresolved questions yields a partial result.
+  free-form answer.
+
+Put caveats about scope and generalization in `answer.limitations`. A worked
+example can be complete even if it tells us little about a population.
+Reserve `answer.unresolved` for requested results that are missing or lack
+evidence. Those gaps yield a partial result and appear in `RunResult.unresolved`.
+
+Use source or passage IDs for published claims and successful `execute_code`
+observation IDs for calculations. If the same claim also lists a redundant
+search, document or recall observation, the loop removes that reference
+before review. Retrieval observations alone cannot support claims.
 
 ## Budgets and recovery
+
+Use task IDs such as `T1` in `completed_subtasks`, prior knowledge IDs such as
+`K1` in `depends_on`, and sources or observations in `evidence_ids`. The loop
+also accepts an exact task description when it identifies a single task.
+For a final answer, leave the memory update empty. If it references an unknown
+task or knowledge entry, the loop logs `memory_update_skipped`, discards the
+whole update and reviews the answer against committed evidence. Updates that
+introduce assumptions require correction so review can account for them.
 
 The defaults allow 30 iterations, 20 model requests including retries, 16 tool
 calls, 16,000 generated tokens and 600 seconds. A request can lower the host

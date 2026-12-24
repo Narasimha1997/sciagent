@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import Field, NonNegativeInt
+from pydantic import Field, NonNegativeInt, PositiveInt
 
 from src.types.memory import MemoryUpdate, Record, Refs, Text
 
@@ -15,6 +15,31 @@ class WebSearch(Record):
     query: Text
 
 
+class WebFetch(Record):
+    type: Literal["web_fetch"]
+    source_id: Text
+    query: Text | None = None
+    offset: NonNegativeInt = Field(default_factory=int)
+
+
+class ReadPDF(Record):
+    type: Literal["read_pdf"]
+    source_id: Text
+    query: Text | None = None
+    page: PositiveInt | None = None
+    offset: NonNegativeInt = Field(default_factory=int)
+
+
+class SearchDocument(Record):
+    type: Literal["search_document"]
+    source_id: Text
+    query: Text
+    offset: NonNegativeInt = Field(default_factory=int)
+
+
+DocumentAction = WebFetch | ReadPDF | SearchDocument
+
+
 class RecallMemory(Record):
     type: Literal["recall_memory"]
     ids: Refs = Field(default_factory=tuple)
@@ -25,17 +50,30 @@ class RecallMemory(Record):
 class Claim(Record):
     statement: Text
     assumptions: Refs = Field(default_factory=tuple)
-    evidence_ids: Refs = Field(default_factory=tuple)
+    evidence_ids: Refs = Field(
+        default_factory=tuple,
+        description="Use S IDs for sources and passages. Reserve obs- IDs for successful code.",
+    )
 
 
 class FinalAnswer(Record):
     type: Literal["final_answer"]
     answer: Text
     claims: tuple[Claim, ...] = Field(default_factory=tuple)
-    unresolved: Refs = Field(default_factory=tuple)
+    limitations: Refs = Field(
+        default_factory=tuple,
+        description="Scope caveats, idealizations and limits on generalizing the results.",
+    )
+    unresolved: Refs = Field(
+        default_factory=tuple,
+        description=(
+            "Only requested results that remain missing or unsupported. Each item makes "
+            "the run partial. Use [] when all requested results are supported."
+        ),
+    )
 
 
 class AgentStep(Record):
     objective: Text | None = None
     memory_update: MemoryUpdate = Field(default_factory=MemoryUpdate)
-    action: ExecuteCode | WebSearch | RecallMemory | FinalAnswer
+    action: ExecuteCode | WebSearch | DocumentAction | RecallMemory | FinalAnswer

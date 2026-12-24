@@ -12,8 +12,8 @@ A `RunResult` includes the run ID, status, stop reason, answer or partial findin
 
 | Status | Meaning |
 | --- | --- |
-| `completed` | The answer satisfies the requested scope and applicable evidence checks. |
-| `partial` | Work stopped with a known limitation, such as missing data, an unresolved check, or a spent budget. Include what remains open even if no finding was established. |
+| `completed` | The answer satisfies the requested scope and applicable evidence checks. Record caveats about generalization in `answer.limitations`. |
+| `partial` | Requested work remains open because of missing data, an unresolved check, or a spent budget. Include missing results in `unresolved`. |
 | `cancelled` | The caller stopped the run. Cancel pending work and preserve the last committed observation. |
 | `failed` | A service, configuration, or storage failure prevents a trustworthy result. Return a diagnostic with no secrets. |
 
@@ -51,6 +51,7 @@ class FinalAnswer(StrictModel):
     type: Literal["final_answer"]
     answer: str
     claims: list[Claim]
+    limitations: list[str]
     unresolved: list[str]
 
 

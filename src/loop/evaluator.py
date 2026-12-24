@@ -3,12 +3,59 @@ from collections.abc import Callable
 from hashlib import sha256
 
 from src.loop.budget import LoopPolicy
-from src.memory import WorkingMemory
-from src.types.actions import ExecuteCode, FinalAnswer, WebSearch
+from src.memory import MemoryManager, WorkingMemory
+from src.types.actions import (
+    Claim,
+    DocumentAction,
+    ExecuteCode,
+    FinalAnswer,
+    RecallMemory,
+    WebSearch,
+)
 from src.types.observations import Observation
 from src.types.state import Progress
 
 Reviewer = Callable[[WorkingMemory, FinalAnswer], str | None]
+
+
+def normalize_citations(memory: MemoryManager, answer: FinalAnswer) -> FinalAnswer:
+    state = memory.state
+    actions = {step.observation_id: step.action.action for step in state.trajectory}
+
+    def normalize(claim: Claim) -> Claim:
+        refs = claim.evidence_ids
+        sources = [state.sources[ref] for ref in refs if ref in state.sources]
+        documents = {s.location.source_id for s in sources if s.location}
+        originals = {s.id for s in sources}
+        originals.update(ref for ref in refs if isinstance(actions.get(ref), ExecuteCode))
+        if not originals:
+            return claim
+
+        redundant = set()
+        for ref in refs:
+            action = actions.get(ref)
+            if isinstance(action, DocumentAction):
+                source = state.sources[action.source_id]
+                parent = source.location.source_id if source.location else source.id
+                if parent not in documents:
+                    continue
+            elif isinstance(action, RecallMemory):
+                if originals.isdisjoint(action.ids):
+                    continue
+            elif isinstance(action, WebSearch):
+                if not any(s.location is None for s in sources):
+                    continue
+            else:
+                continue
+            if memory.observation(ref).status == "success":
+                redundant.add(ref)
+        if not redundant:
+            return claim
+        return claim.model_copy(
+            update={"evidence_ids": tuple(r for r in refs if r not in redundant)}
+        )
+
+    return answer.model_copy(update={"claims": tuple(normalize(c) for c in answer.claims)})
 
 
 def review(memory: WorkingMemory, answer: FinalAnswer, checker: Reviewer | None) -> str | None:
@@ -23,7 +70,11 @@ def review(memory: WorkingMemory, answer: FinalAnswer, checker: Reviewer | None)
             if ref.startswith("obs-"):
                 action = memory.trajectory[int(ref[4:]) - 1].action.action
                 if isinstance(action, WebSearch):
-                    return "Cite the source ID from search, not the search observation."
+                    return f"Replace {ref} in evidence_ids with a source S ID from web_search."
+                if isinstance(action, DocumentAction):
+                    return (
+                        f"Replace {ref} in evidence_ids with the passage S ID from the reader."
+                    )
         for entry in memory.knowledge.values():
             if entry.status in {"disputed", "refuted"} and entry.statement == claim.statement:
                 return f"Resolve the conflict with {entry.id} or withdraw this claim."
@@ -79,7 +130,11 @@ def evaluate(
     signals.update(
         fingerprint(c.model_dump_json()) for c in memory.verifications if c.outcome == "passed"
     )
-    signals.update(fingerprint(s.url) for s in memory.sources.values() if s.excerpts)
+    signals.update(
+        fingerprint(s.url if not s.location else s.url + s.location.model_dump_json())
+        for s in memory.sources.values()
+        if s.excerpts
+    )
     progress = Progress(
         last_action=signature,
         repetitions=previous.repetitions + 1 if signature == previous.last_action else 1,

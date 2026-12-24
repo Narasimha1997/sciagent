@@ -43,7 +43,10 @@ class KnowledgeDraft(Record):
     statement: Text
     kind: KnowledgeKind = Field(default_factory=_default_kind)
     evidence_ids: Refs = Field(default_factory=tuple)
-    depends_on: Refs = Field(default_factory=tuple)
+    depends_on: Refs = Field(
+        default_factory=tuple,
+        description="Existing knowledge IDs only (K1, K2). Use [] for no dependencies.",
+    )
 
 
 class KnowledgeEntry(KnowledgeDraft):
@@ -84,18 +87,50 @@ class WorkspaceItem(Record):
     available: bool = True
 
 
-class Source(Record):
+class Document(Record):
+    source_id: Text
+    url: Text
+    format: Literal["html", "pdf"]
+    retrieved_at: datetime
+    pages: tuple[str, ...]
+
+
+class PassageLocation(Record):
+    source_id: Text
+    passage: PositiveInt
+    page: PositiveInt | None = None
+
+
+class Citation(Record):
     id: Text
     title: Text
     url: Text
     retrieved_at: datetime
+    provider: Text | None = None
+    location: PassageLocation | None = None
+
+
+class Source(Citation):
     excerpts: Refs = ()
     related_knowledge_ids: Refs = ()
+
+    def citation(self) -> Citation:
+        return Citation(
+            id=self.id,
+            title=self.title,
+            url=self.url,
+            provider=self.provider,
+            location=self.location,
+            retrieved_at=self.retrieved_at,
+        )
 
 
 class MemoryUpdate(Record):
     new_knowledge: tuple[KnowledgeDraft, ...] = Field(default_factory=tuple)
     new_hypotheses: Refs = Field(default_factory=tuple)
-    completed_subtasks: Refs = Field(default_factory=tuple)
+    completed_subtasks: Refs = Field(
+        default_factory=tuple,
+        description="Bare IDs of existing subtasks (T1, T2). Use [] for no completions.",
+    )
     new_subtasks: Refs = Field(default_factory=tuple)
     failed_approaches: tuple[FailureDraft, ...] = Field(default_factory=tuple)

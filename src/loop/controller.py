@@ -14,7 +14,7 @@ from src.context.renderer import data
 from src.loop.budget import LoopPolicy, allowance, charge, exhausted
 from src.loop.console import ConsoleStream
 from src.loop.evaluator import Reviewer, evaluate
-from src.loop.executor import Executor, SandboxFactory, Search, sandbox_factory
+from src.loop.executor import Executor, SandboxFactory, sandbox_factory
 from src.loop.model import INSTRUCTIONS, Model, ModelReply, StreamingModel
 from src.memory import MemoryManager, MemoryStore
 from src.sandbox import InputFile, SandboxConfig
@@ -31,6 +31,7 @@ from src.types.state import (
     StopReason,
     Usage,
 )
+from src.web import DocumentReader, Search
 
 _SCHEMA_BYTES = len(str(AgentStep.model_json_schema()).encode()) + 512
 
@@ -63,6 +64,7 @@ class AgentLoop:
         sandbox_config: SandboxConfig | None = None,
         factory: SandboxFactory | None = sandbox_factory,
         search: Search | None = None,
+        documents: DocumentReader | None = None,
         inputs: Iterable[InputFile] = (),
         checker: Reviewer | None = None,
         stream: TextIO | bool = False,
@@ -78,6 +80,7 @@ class AgentLoop:
         self.sandbox_config = sandbox_config or SandboxConfig()
         self.factory = factory
         self.search = search
+        self.documents = documents
         self.inputs = {item.filename: item for item in inputs}
         self.checker = checker
         self.stream = (sys.stderr if stream else None) if isinstance(stream, bool) else stream
@@ -138,6 +141,7 @@ class _Run:
             host.factory,
             tuple(host.inputs[n] for n in state.input_files),
             host.search,
+            host.documents,
             host.checker,
         )
         self.console = ConsoleStream(host.stream) if host.stream is not None else None
@@ -262,11 +266,13 @@ class _Run:
             step, inputs, outputs = decision
             self.emit(EventType.DECISION_RECEIVED, step.action.type, step=step)
             try:
-                self.executor.validate(step)
+                step, skipped = self.executor.prepare(step)
             except ValueError as exc:
                 s.feedback = str(exc)[:320]
                 self.emit(EventType.DECISION_REJECTED, s.feedback)
                 continue
+            if skipped:
+                self.emit(EventType.MEMORY_UPDATE_SKIPPED, skipped)
             if self.remaining() <= 0:
                 return StopReason.TIME_LIMIT
             if not isinstance(step.action, FinalAnswer):
@@ -457,13 +463,17 @@ class _Run:
                 if t.status in {"pending", "in_progress", "blocked"}
             ]
             gaps = tuple(dict.fromkeys((memory.task.objective, *pending)))
+        refs = tuple(dict.fromkeys(evidence))
         return RunResult(
             run_id=memory.run_id,
             status=status,
             stop_reason=reason,
             answer=answer,
             findings=tuple(entry.statement for entry in facts),
-            evidence_ids=tuple(dict.fromkeys(evidence)),
+            evidence_ids=refs,
+            citations=tuple(
+                memory.sources[ref].citation() for ref in refs if ref in memory.sources
+            ),
             unresolved=gaps,
             artifact_ids=tuple(dict.fromkeys(artifacts)),
             usage=self.state.usage,

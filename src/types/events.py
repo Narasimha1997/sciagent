@@ -14,6 +14,7 @@ class EventType(StrEnum):
     MODEL_FAILED = "model_failed"
     DECISION_RECEIVED = "decision_received"
     DECISION_REJECTED = "decision_rejected"
+    MEMORY_UPDATE_SKIPPED = "memory_update_skipped"
     ACTION_STARTED = "action_started"
     ACTION_COMPLETED = "action_completed"
     ACTION_FAILED = "action_failed"

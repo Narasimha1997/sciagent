@@ -7,8 +7,9 @@ from pydantic import Field, NonNegativeInt, PositiveInt
 from src.memory.knowledge import checked_knowledge, link_sources
 from src.memory.trajectory import TrajectoryStep
 from src.memory.workspace import invalidate, update_inventory
-from src.types.actions import AgentStep, FinalAnswer, RecallMemory
+from src.types.actions import AgentStep, FinalAnswer
 from src.types.memory import (
+    Document,
     FailedApproach,
     KnowledgeDraft,
     KnowledgeEntry,
@@ -26,6 +27,10 @@ from src.types.observations import Observation
 
 if TYPE_CHECKING:
     from src.memory.store import MemoryStore
+
+
+class UnknownMemoryReference(ValueError):
+    """An update references a subtask or knowledge entry that does not exist."""
 
 
 class WorkingMemory(Record):
@@ -55,7 +60,10 @@ def _change_task(
 ) -> tuple[SubTask, ...]:
     tasks = {t.id: t for t in plan}
     if task_id not in tasks:
-        raise ValueError(f"Unknown subtask {task_id}")
+        raise UnknownMemoryReference(
+            "Unknown subtask. Use bare IDs in completed_subtasks or leave it empty. "
+            f"Existing IDs: {', '.join(tasks) or 'none'}."
+        )
     task = tasks[task_id]
     if status in {"in_progress", "completed"} and any(
         tasks[ref].status != "completed" for ref in task.dependencies
@@ -107,24 +115,34 @@ class MemoryManager:
             }
         )
 
-    def _commit(self, *, observation: Observation | None = None, **changes: object) -> None:
+    def _commit(
+        self,
+        *,
+        observation: Observation | None = None,
+        document: Document | None = None,
+        **changes: object,
+    ) -> None:
         next_state = self._state.model_copy(
             update={**changes, "revision": self._state.revision + 1}
         )
-        self._store._commit(next_state, observation)
+        self._store._commit(next_state, observation, document)
         self._state = next_state
 
     def observation(self, observation_id: str) -> Observation:
         return self._store.observation(self._state.run_id, observation_id)
 
+    def document(self, source_id: str, kind: str | None = None) -> Document | None:
+        return self._store.document(self._state.run_id, source_id, kind)
+
     def _validate_evidence(self, ids: Iterable[str]) -> None:
         s = self._state
-        known = {
-            step.observation_id
-            for step in s.trajectory
-            if not isinstance(step.action.action, RecallMemory)
-        }
+        known = {step.observation_id: step.action.action.type for step in s.trajectory}
         for ref in ids:
+            if known.get(ref) == "recall_memory":
+                raise ValueError(
+                    f"Unknown evidence {ref}. Replace the recall ID with the original "
+                    "source or calculation ID."
+                )
             if ref not in s.sources and ref not in known:
                 raise ValueError(f"Unknown evidence {ref}")
             if ref in known and self.observation(ref).status != "success":
@@ -179,7 +197,11 @@ class MemoryManager:
         for draft in (*update.new_knowledge, *hypotheses):
             self._validate_evidence(draft.evidence_ids)
             if set(draft.depends_on) - s.knowledge.keys():
-                raise ValueError("Unknown knowledge dependency")
+                raise UnknownMemoryReference(
+                    "Unknown knowledge dependency. Use earlier K IDs in depends_on or "
+                    "leave it empty. Put source and observation IDs in evidence_ids. "
+                    f"Existing K IDs: {', '.join(s.knowledge) or 'none'}."
+                )
             disputed = any(
                 s.knowledge[ref].status in {"refuted", "disputed"} for ref in draft.depends_on
             )
@@ -217,6 +239,7 @@ class MemoryManager:
         workspace: Iterable[WorkspaceItem] = (),
         session_lost: bool = False,
         sources: Iterable[Source] = (),
+        document: Document | None = None,
     ) -> TrajectoryStep:
         s = self._state
         if s.pending is None:
@@ -236,6 +259,8 @@ class MemoryManager:
         )
         inventory = update_inventory(s.workspace, workspace, s.session_generation, number)
         registered = s.sources.copy()
+        if document is not None and document.source_id not in registered:
+            raise ValueError("Unknown document source")
         for source in sources:
             if source.id != f"S{len(registered) + 1}":
                 raise ValueError("Unexpected source ID")
@@ -247,6 +272,7 @@ class MemoryManager:
             workspace=invalidate(inventory) if session_lost else inventory,
             session_generation=s.session_generation + int(session_lost),
             observation=observation,
+            document=document,
         )
         return step
 

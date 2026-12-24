@@ -6,7 +6,7 @@ from typing import Self
 from src.memory.trajectory import TrajectoryStep
 from src.memory.working import MemoryManager, WorkingMemory
 from src.types.events import LoopEvent
-from src.types.memory import Task
+from src.types.memory import Document, Task
 from src.types.observations import Observation
 from src.types.state import AgentState
 
@@ -43,6 +43,13 @@ class MemoryStore:
                 PRIMARY KEY (run_id, step_id),
                 UNIQUE (run_id, observation_id)
             );
+            CREATE TABLE IF NOT EXISTS memory_documents (
+                run_id TEXT NOT NULL REFERENCES memory_runs(run_id),
+                source_id TEXT NOT NULL,
+                format TEXT NOT NULL,
+                document TEXT NOT NULL,
+                PRIMARY KEY (run_id, source_id, format)
+            );
         """)
 
     def __enter__(self) -> Self:
@@ -68,7 +75,12 @@ class MemoryStore:
             )
         return MemoryManager(self, state)
 
-    def _commit(self, state: WorkingMemory, observation: Observation | None) -> None:
+    def _commit(
+        self,
+        state: WorkingMemory,
+        observation: Observation | None,
+        document: Document | None = None,
+    ) -> None:
         with self._db:
             result = self._db.execute(
                 """UPDATE memory_runs SET revision = ?, snapshot = ?
@@ -84,6 +96,16 @@ class MemoryStore:
                 raise StaleMemoryError(
                     f"Run {state.run_id} has changed. Reload before writing."
                 )
+            if document is not None:
+                self._db.execute(
+                    "INSERT INTO memory_documents VALUES (?, ?, ?, ?)",
+                    (
+                        state.run_id,
+                        document.source_id,
+                        document.format,
+                        document.model_dump_json(),
+                    ),
+                )
             if observation is not None:
                 step = state.trajectory[-1]
                 self._db.execute(
@@ -97,6 +119,14 @@ class MemoryStore:
                         observation.model_dump_json(),
                     ),
                 )
+
+    def document(self, run_id: str, source_id: str, kind: str | None = None) -> Document | None:
+        row = self._db.execute(
+            """SELECT document FROM memory_documents WHERE run_id = ? AND source_id = ?
+               AND (? IS NULL OR format = ?) ORDER BY format DESC LIMIT 1""",
+            (run_id, source_id, kind, kind),
+        ).fetchone()
+        return Document.model_validate_json(row[0]) if row else None
 
     def load(self, run_id: str) -> WorkingMemory:
         row = self._db.execute(
