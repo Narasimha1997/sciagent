@@ -364,3 +364,37 @@ def test_certificate_is_reused_and_key_is_private(tmp_path):
     assert self_signed(tmp_path, "127.0.0.1")[0].read_bytes() == before
     self_signed(tmp_path, "research.example")
     assert cert.read_bytes() != before
+
+
+def test_limits_come_from_the_environment(tmp_path):
+    config = settings(tmp_path, None)
+    config.configure(
+        {
+            "SCIAGENT_MAX_MODEL_CALLS": "40",
+            "SCIAGENT_MAX_SECONDS": "1200",
+            "SCIAGENT_MAX_INPUT_TOKENS": "64000",
+            "SCIAGENT_MAX_TOKENS_PER_CALL": "",
+        }
+    )
+    assert config.limits.max_model_calls == 40
+    assert config.limits.max_output_tokens == 32_000
+    assert config.sandbox.run_timeout == 1200
+    assert config.context.max_input_tokens == 64_000
+    assert config.context.reserve_tokens == 3000
+    assert config.policy.max_tokens_per_call == 8192
+    for value in ("lots", "0", "-3"):
+        with pytest.raises(ValueError, match="SCIAGENT_MAX_MODEL_CALLS"):
+            config.configure({"SCIAGENT_MAX_MODEL_CALLS": value})
+
+
+def test_configured_limit_ends_a_run(tmp_path):
+    async def check():
+        config = settings(tmp_path, Script(code("print(1)"), code("print(2)")))
+        config.configure({"SCIAGENT_MAX_MODEL_CALLS": "2"})
+        async with serving(tmp_path, app=create_app(config, TOKEN)) as client:
+            run = await ask(client, await new_session(client))
+            result = (await read_events(client, run))[-2][2]["result"]
+            assert result["stop_reason"] == "model_limit"
+            assert result["usage"]["model_calls"] == 2
+
+    asyncio.run(check())

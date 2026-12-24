@@ -27,8 +27,7 @@ def _loopback(host: str) -> bool:
         return host == "localhost"
 
 
-async def run(args: argparse.Namespace, token: str) -> None:
-    settings = Settings(data=args.data, max_parallel_runs=args.max_parallel_runs)
+async def run(args: argparse.Namespace, settings: Settings, token: str) -> None:
     client = None
     name = os.environ.get("OPENAI_MODEL")
     if name and os.environ.get("OPENAI_API_KEY"):
@@ -88,7 +87,12 @@ def main() -> None:
     token = os.environ.get("SCIAGENT_TOKEN") or token_urlsafe(24)
     if len(token) < 16:
         parser.error("SCIAGENT_TOKEN needs at least 16 characters")
-    asyncio.run(run(args, token))
+    settings = Settings(data=args.data, max_parallel_runs=args.max_parallel_runs)
+    try:
+        settings.configure(os.environ)
+    except ValueError as exc:
+        parser.error(str(exc))
+    asyncio.run(run(args, settings, token))
 
 
 if __name__ == "__main__":

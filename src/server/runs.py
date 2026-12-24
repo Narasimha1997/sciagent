@@ -2,12 +2,14 @@ import asyncio
 import json
 import logging
 import shutil
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
+
+from pydantic import ValidationError
 
 from src.context import ContextPolicy
 from src.context.budget import TokenCounter, estimate_tokens
@@ -28,6 +30,15 @@ log = logging.getLogger(__name__)
 HEARTBEAT = 15
 HISTORY = 3
 HISTORY_CHARS = 1500
+LIMITS = {
+    "SCIAGENT_MAX_MODEL_CALLS": ("limits", "max_model_calls"),
+    "SCIAGENT_MAX_TOOL_CALLS": ("limits", "max_tool_calls"),
+    "SCIAGENT_MAX_ITERATIONS": ("limits", "max_iterations"),
+    "SCIAGENT_MAX_OUTPUT_TOKENS": ("limits", "max_output_tokens"),
+    "SCIAGENT_MAX_SECONDS": ("limits", "max_execution_seconds"),
+    "SCIAGENT_MAX_TOKENS_PER_CALL": ("policy", "max_tokens_per_call"),
+    "SCIAGENT_MAX_INPUT_TOKENS": ("context", "max_input_tokens"),
+}
 NOTICES = {
     EventType.MODEL_FAILED,
     EventType.DECISION_REJECTED,
@@ -51,11 +62,30 @@ class Settings:
     limits: Budget = field(
         default_factory=lambda: Budget(max_model_calls=20, max_output_tokens=32_000)
     )
+    policy: LoopPolicy = field(default_factory=lambda: LoopPolicy(max_tokens_per_call=8192))
+    # Reserve room for the output schema, which counts as model input.
+    context: ContextPolicy = field(
+        default_factory=lambda: ContextPolicy(max_input_tokens=32_000, reserve_tokens=3000)
+    )
     max_parallel_runs: int = 2
 
     @property
     def sandbox(self) -> SandboxConfig:
-        return SandboxConfig(storage_root=self.data / "runs")
+        return SandboxConfig(
+            storage_root=self.data / "runs", run_timeout=self.limits.max_execution_seconds
+        )
+
+    def configure(self, env: Mapping[str, str]) -> None:
+        """Apply the SCIAGENT_* limits. Empty values keep the defaults."""
+        for name, (part, key) in LIMITS.items():
+            if value := env.get(name, "").strip():
+                current = getattr(self, part)
+                values = {**current.model_dump(), key: value}
+                try:
+                    updated = type(current).model_validate(values, strict=False)
+                except ValidationError as exc:
+                    raise ValueError(f"{name}={value}: {exc.errors()[0]['msg']}") from None
+                setattr(self, part, updated)
 
 
 class _Live:
@@ -287,10 +317,10 @@ class RunManager:
             settings.model,
             self.memory,
             budget=settings.limits,
-            policy=LoopPolicy(
-                max_tokens_per_call=8192, require_verified_claims=options["strict"]
+            policy=settings.policy.model_copy(
+                update={"require_verified_claims": options["strict"]}
             ),
-            context_policy=ContextPolicy(max_input_tokens=32_000, reserve_tokens=3000),
+            context_policy=settings.context,
             count_tokens=settings.count_tokens,
             sandbox_config=settings.sandbox,
             factory=settings.factory,

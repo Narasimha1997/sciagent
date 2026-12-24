@@ -10,7 +10,7 @@ uv run python -m src.server
 
 Open the link printed in the terminal. It contains the access token. The certificate is self-signed, so the browser warns the first time. Build the [sandbox image](../sandbox/README.md) first if you want to run code.
 
-To run it in a container, see the [Docker deployment](../../docker/README.md).
+To run it in a container, see [Running with Docker](../../docs/docker.md). Run limits such as the number of model calls are covered in [Configuration](../../docs/configuration.md).
 
 | Option | Default | Purpose |
 | --- | --- | --- |
@@ -35,7 +35,7 @@ Files belong to a session and are available to later questions as `inputs/<name>
 ## Stopping and recovery
 
 - **Stop** ends a run for good. Stopping the server does the same to active runs.
-- After a crash, unfinished runs show **Resume**. The time in between counts toward the run's 10-minute limit.
+- After a crash, unfinished runs show **Resume**. The time in between counts toward the run's time limit.
 - A crash can leave a sandbox container behind. List them with `docker ps -a --filter label=org.agent-math.sandbox=1`.
 
 ## API
