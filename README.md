@@ -1,6 +1,6 @@
 # sciagent
 
-**Ask a language model a hard maths question and you'll get a confident answer, but you won't know which parts to trust. sciagent is built around that problem. It works more like a careful research assistant: it reads the paper, writes the code, runs it in a sandbox, and then goes back over its own answer to see what holds up. Did that quote really appear in the paper? Did the code really print that number? Every claim comes back marked "Checked" or "Not checked", with a link to the passage or code output it cites. You still have to use your own judgement, but you know where to start looking. It's open source, runs on your machine with your OpenAI API key, and lets you watch each step as it happens.**
+**Ask a language model a hard maths question and you'll get a confident answer, but you won't know which parts to trust. sciagent is built around that problem. It works more like a careful research assistant: it reads the paper, writes the code, runs it in a sandbox, and then goes back over its own answer to see what holds up. Did that quote really appear in the paper? Did the code really print that number? Each claim it lists comes back marked "Checked", "Partly checked" or "Not checked", along with the passage or code output it cites. You still have to use your own judgement, but you know where to start looking. It's open source, runs on your machine with your OpenAI API key, and lets you watch each step as it happens.**
 
 > **Note: The project is still in alpha and is actively being developed and tested.**
 
@@ -8,11 +8,11 @@
 
 Here it's asked to find the Bitcoin paper, quote a sentence from it and recompute two of its numbers. You can follow each step as it happens:
 
-![Steps of a run in the web UI: two web searches, two reads of the Bitcoin paper and the Python code that recomputes the attacker's success probability](docs/ss1.png)
+![Steps of a run in the web UI: a web search, a PDF read that timed out, a web page read instead, and the Python code that recomputes the attacker's success probability](docs/ss1.png)
 
 The answer comes with its limitations, claims and sources. Each claim shows how far it could be confirmed, and "Partly checked" ones say what was found:
 
-![The finished answer, saying the recomputed values match the paper, followed by its limitations, five claims marked as checked, partly checked or not checked, and two pages of the Bitcoin paper as sources](docs/ss2.png)
+![The finished answer, saying the recomputed values match the paper, followed by its limitations, one claim marked as checked, four marked as partly checked, and two copies of the Bitcoin paper as sources](docs/ss2.png)
 
 ## What it does
 
