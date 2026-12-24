@@ -1,6 +1,6 @@
 # Agent Math architecture
 
-**Status** — The [agent loop](../src/loop/README.md), [context manager](../src/context/README.md), [working memory](../src/memory/README.md) and [scientific sandbox](../src/sandbox/README.md) are implemented. The host can supply search and task-specific verification adapters. This document also covers planned capabilities.
+**Status** — The [agent loop](../src/loop/README.md), [context manager](../src/context/README.md), [working memory](../src/memory/README.md) and [scientific sandbox](../src/sandbox/README.md) are implemented. The loop includes [document retrieval](../src/web/README.md) and [automated claim verification](../src/verif/README.md). Hosts can add task-specific checks. This document also covers planned capabilities.
 
 A research run starts with a question and ends with an answer or a record of what remains unresolved. The agent can search the web, write Python, use SageMath, and revise its approach after observing results. A reader should be able to trace a mathematical claim back to the calculation, inputs, assumptions, and checks that support it.
 
@@ -82,7 +82,7 @@ If the second cell fails because the interpreter restarted, the controller repor
 
 The first adapter exposes `search(query, limit)`. The host supplies the configured provider, authentication, result cap, and deadline. The model supplies only the query. Send the minimum query needed and exclude credentials, private workspace contents, and unrelated history.
 
-For every hit retain a source ID, title, URL, access time, provider, and the actual excerpt returned. Preserve original URLs when deduplicating. Mark a search snippet as a snippet. When a claim requires a full paper or a table the adapter cannot read, report the missing evidence. A later document reader can add page numbers and text spans to the same source record.
+For every hit retain a source ID, title, URL, access time, provider, and the actual excerpt returned. Preserve original URLs when deduplicating. Mark a search snippet as a snippet. When a claim requires a full paper or a table the adapter cannot read, report the missing evidence. The document reader registers page and passage locations on each retrieved excerpt.
 
 The context builder separates retrieved text from instructions and labels its origin. A page cannot grant new permissions, change budgets, or trigger an execution by itself. Any follow-up still passes through the ordinary action checks. The final renderer resolves citation IDs to recorded URLs, so a model cannot invent a source by supplying a new URL as an evidence ID.
 

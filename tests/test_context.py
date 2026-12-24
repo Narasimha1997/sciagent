@@ -292,6 +292,14 @@ def test_page_recall_of_long_exact_output(run, capacity):
     assert json.loads("".join(parts))["obs-1"]["content"] == original
 
 
+def test_recall_page_uses_available_context(run):
+    manager = ContextManager(run)
+    record(run, "x" * 2000)
+    result = manager.execute_recall(recall("obs-1"))
+    assert not result.truncated
+    assert json.loads(result.content)["obs-1"]["content"] == "x" * 2000
+
+
 def test_recovery_does_not_replay_or_restore_stale_objects(tmp_path):
     path = tmp_path / "runs.db"
     with MemoryStore(path) as store:
@@ -321,3 +329,22 @@ def test_impossible_budget_reports_error_without_rewriting_memory(run):
     with pytest.raises(ContextBudgetError):
         manager.get_context()
     assert run.state == before
+
+
+def test_recall_query_matches_words_in_any_order(run):
+    manager = ContextManager(run)
+    run.add_source("Clocks", "https://e.org", ("Clock Condition. For any events a and b.",))
+    run.add_source("Other", "https://e.org/2", ("Unrelated text.",))
+    result = json.loads(manager.execute_recall(recall(query="events clock condition")).content)
+    assert list(result) == ["S1"]
+    assert manager.execute_recall(recall(query="zebra")).content == "{}"
+
+
+def test_token_counter_falls_back_without_a_tokenizer(monkeypatch):
+    from src.context import budget
+
+    def offline(model):
+        raise OSError
+
+    monkeypatch.setattr(budget, "model_counter", offline)
+    assert budget.token_counter("any")("x" * 300) == 100

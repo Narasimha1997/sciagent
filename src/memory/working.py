@@ -7,8 +7,9 @@ from pydantic import Field, NonNegativeInt, PositiveInt
 from src.memory.knowledge import checked_knowledge, link_sources
 from src.memory.trajectory import TrajectoryStep
 from src.memory.workspace import invalidate, update_inventory
-from src.types.actions import AgentStep, FinalAnswer
+from src.types.actions import AgentStep, Claim, FinalAnswer, VerifyClaim
 from src.types.memory import (
+    CheckResult,
     Document,
     FailedApproach,
     KnowledgeDraft,
@@ -77,14 +78,26 @@ def _change_task(
         task_id in t.dependencies and t.status in {"completed", "in_progress"} for t in plan
     ):
         raise ValueError(f"Active or completed subtasks depend on {task_id}")
-    tasks[task_id] = SubTask(
-        id=task.id,
-        description=task.description,
-        dependencies=task.dependencies,
-        status=status,
-        result_ids=task.result_ids if result_ids is None else result_ids,
+    tasks[task_id] = task.model_copy(
+        update={
+            "status": status,
+            "result_ids": task.result_ids if result_ids is None else result_ids,
+        }
     )
     return tuple(tasks.values())
+
+
+def _start_next(plan: tuple[SubTask, ...], step: int) -> tuple[SubTask, ...]:
+    if any(t.status == "in_progress" for t in plan):
+        return plan
+    done = {t.id for t in plan if t.status == "completed"}
+    ready = next(
+        (t for t in plan if t.status == "pending" and done.issuperset(t.dependencies)), None
+    )
+    if ready is None:
+        return plan
+    started = ready.model_copy(update={"status": "in_progress", "started_at_step": step})
+    return tuple(started if t.id == ready.id else t for t in plan)
 
 
 class _Update(TypedDict):
@@ -143,6 +156,8 @@ class MemoryManager:
                     f"Unknown evidence {ref}. Replace the recall ID with the original "
                     "source or calculation ID."
                 )
+            if known.get(ref) in {"verify_claim", "final_answer"}:
+                raise ValueError(f"Cite the original evidence instead of review result {ref}.")
             if ref not in s.sources and ref not in known:
                 raise ValueError(f"Unknown evidence {ref}")
             if ref in known and self.observation(ref).status != "success":
@@ -169,6 +184,8 @@ class MemoryManager:
         self._commit(**self._prepare(update, None))
 
     def validate_step(self, decision: AgentStep) -> _Update:
+        if isinstance(decision.action, VerifyClaim):
+            self._validate_evidence(decision.action.claim.evidence_ids)
         if isinstance(decision.action, FinalAnswer):
             for claim in decision.action.claims:
                 self._validate_evidence(claim.evidence_ids)
@@ -178,15 +195,35 @@ class MemoryManager:
         self._commit(**self.validate_step(decision))
         return len(self._state.trajectory) + 1
 
+    def _results_since(self, step: int) -> tuple[str, ...]:
+        """List recent successful tool results that can support a completed subtask."""
+        excluded = {"recall_memory", "verify_claim", "final_answer"}
+        return tuple(
+            s.observation_id
+            for s in self._state.trajectory[step:]
+            if s.action.action.type not in excluded
+            and self.observation(s.observation_id).status == "success"
+        )[-5:]
+
     def _prepare(self, update: MemoryUpdate, pending: AgentStep | None) -> _Update:
         s = self._state
         if s.pending is not None:
             raise ValueError("An action is still pending")
         plan = s.plan
+        current = s.active_subtask
         for ref in update.completed_subtasks:
-            plan = _change_task(plan, ref, "completed")
+            task = next((t for t in plan if t.id == ref), None)
+            results = None
+            if task and not task.result_ids and task.status != "completed":
+                began = task.started_at_step
+                if began is None and current:
+                    began = current.started_at_step
+                results = self._results_since(began or 0)
+            plan = _change_task(plan, ref, "completed", results)
         for description in update.new_subtasks:
             plan = (*plan, SubTask(id=f"T{len(plan) + 1}", description=description))
+        if pending is not None:
+            plan = _start_next(plan, len(s.trajectory))
 
         knowledge = s.knowledge.copy()
         sources = s.sources.copy()
@@ -240,6 +277,7 @@ class MemoryManager:
         session_lost: bool = False,
         sources: Iterable[Source] = (),
         document: Document | None = None,
+        checks: Iterable[tuple[Claim, CheckResult]] = (),
     ) -> TrajectoryStep:
         s = self._state
         if s.pending is None:
@@ -265,7 +303,52 @@ class MemoryManager:
             if source.id != f"S{len(registered) + 1}":
                 raise ValueError("Unexpected source ID")
             registered[source.id] = source
+        knowledge = s.knowledge.copy()
+        verifications = s.verifications
+        action = s.pending.action
+        claims = action.claims if isinstance(action, FinalAnswer) else ()
+        if isinstance(action, VerifyClaim):
+            claims = (action.claim,)
+        for claim, result in checks:
+            if claim not in claims:
+                raise ValueError("Check does not match the pending claim")
+            if not result.evidence_ids or not set(result.evidence_ids).issubset(
+                claim.evidence_ids
+            ):
+                raise ValueError("A check needs original evidence from the claim")
+            self._validate_evidence(result.evidence_ids)
+            entry = next(
+                (
+                    k
+                    for k in knowledge.values()
+                    if k.statement == claim.statement and k.assumptions == claim.assumptions
+                ),
+                None,
+            )
+            if entry is None:
+                entry = KnowledgeEntry(
+                    id=f"K{len(knowledge) + 1}",
+                    statement=claim.statement,
+                    kind="conclusion",
+                    assumptions=claim.assumptions,
+                    created_at_step=number,
+                    evidence_ids=result.evidence_ids,
+                    subtask_id=s.active_subtask.id if s.active_subtask else None,
+                )
+                knowledge[entry.id] = entry
+            check = Verification(
+                **result.model_dump(),
+                knowledge_id=entry.id,
+                statement=entry.statement,
+                step_id=number,
+                assumptions=claim.assumptions,
+            )
+            link_sources(registered, entry.id, check.evidence_ids)
+            knowledge = checked_knowledge(knowledge, verifications, check)
+            verifications = (*verifications, check)
         self._commit(
+            knowledge=knowledge,
+            verifications=verifications,
             sources=registered,
             pending=None,
             trajectory=(*s.trajectory, step),

@@ -55,7 +55,8 @@ with MemoryStore() as store:
 The default counter measures UTF-8 bytes per serialized message plus one unit
 for framing. For model-specific estimates install `uv sync --extra tokenizer`
 and pass `count_tokens=model_counter("gpt-4o")` from `src.context`. The tokenizer
-may download its encoding on first use. Allow for schema, generation and request
+may download its encoding on first use. `token_counter(model)` does the same and
+falls back to an estimate of three bytes per token when the tokenizer is unavailable. Allow for schema, generation and request
 overhead with `reserve_tokens`. Estimates exclude provider-specific billing rules.
 
 The default budget is 32,000 units before any explicit reserve. New observations
@@ -70,7 +71,8 @@ rebuild. If the task or mandatory research state cannot fit, the manager raises
 
 Use IDs such as `K1`, `T1`, `obs-1`, `step-1`, `check-1`, `F1`, `S1` and
 `workspace:f`. Knowledge recall includes its transitive dependencies. A query
-adds case-insensitive substring matches from structured records. Only live
+adds case-insensitive substring matches from structured records. A query without
+IDs or exact matches returns up to five records sharing at least half its words. Only live
 workspace entries are available. Use original evidence IDs when making claims.
 
 A large result returns a JSON page with `offset`, `fragment` and `next_offset`.

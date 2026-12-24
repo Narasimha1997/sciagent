@@ -86,7 +86,7 @@ def test_agent_step_validates_prior_results_before_dispatch(run, store):
     assert s.knowledge["K1"].created_at_step == 1
     assert s.knowledge["K1"].status == "unverified"
     assert s.knowledge["K2"].kind == "hypothesis"
-    assert [t.status for t in s.plan] == ["completed", "pending"]
+    assert [t.status for t in s.plan] == ["completed", "in_progress"]
     assert s.plan[-1].id == "T2"
     with pytest.raises(ValueError, match="pending"):
         run.begin(cell())

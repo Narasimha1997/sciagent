@@ -1,7 +1,7 @@
 from pydantic import ConfigDict, NonNegativeFloat, NonNegativeInt, PositiveFloat, PositiveInt
 
 from src.types.memory import Record
-from src.types.state import AgentState, StopReason, Usage
+from src.types.state import AgentState, Budget, StopReason, Usage
 
 
 class Pricing(Record):
@@ -19,13 +19,32 @@ class LoopPolicy(Record):
     model_timeout: PositiveFloat = 120
     search_timeout: PositiveFloat = 30
     document_timeout: PositiveFloat = 30
+    verification_timeout: PositiveFloat = 6
+    absolute_tolerance: NonNegativeFloat = 1e-9
+    relative_tolerance: NonNegativeFloat = 1e-9
+    require_verified_claims: bool = False
+    final_token_reserve: NonNegativeInt = 3000
+    finish_calls: PositiveInt = 3
     search_limit: PositiveInt = 5
     max_retries: NonNegativeInt = 2
-    retry_delay: NonNegativeFloat = 0.5
+    max_transient_retries: NonNegativeInt = 5
+    retry_delay: NonNegativeFloat = 1
+    max_retry_delay: NonNegativeFloat = 30
     reflect_after: PositiveInt = 5
     repeat_after: PositiveInt = 3
     change_after_errors: PositiveInt = 2
     pricing: Pricing | None = None
+
+
+def final_reserve(budget: Budget, policy: LoopPolicy) -> int:
+    """Limit the final answer reserve to a fifth of the budget, but at least 1,024 tokens."""
+    return min(policy.final_token_reserve, max(1024, budget.max_output_tokens // 5))
+
+
+def finish_calls(budget: Budget, policy: LoopPolicy) -> int:
+    """Keep calls to correct a rejected answer without consuming a small budget."""
+    calls = min(budget.max_model_calls, budget.max_iterations)
+    return min(policy.finish_calls, max(1, calls // 5))
 
 
 def exhausted(state: AgentState) -> StopReason | None:
@@ -46,6 +65,14 @@ def exhausted(state: AgentState) -> StopReason | None:
 def allowance(state: AgentState, policy: LoopPolicy, inputs: int) -> int:
     b, u = state.budget, state.usage
     limit = min(policy.max_tokens_per_call, b.max_output_tokens - u.output_tokens)
+    reserve = final_reserve(b, policy)
+    if (
+        u.model_calls + 1 < b.max_model_calls
+        and u.iterations < b.max_iterations
+        and u.tool_calls < b.max_tool_calls
+        and b.max_output_tokens - u.output_tokens > 2 * reserve
+    ):
+        limit = min(limit, b.max_output_tokens - u.output_tokens - reserve)
     if b.max_cost_usd is not None:
         if policy.pricing is None:
             raise ValueError("A cost budget requires host pricing")

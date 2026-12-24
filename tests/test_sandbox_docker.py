@@ -126,6 +126,24 @@ print("first" + "a"*80000 + "last")
         asyncio.run(exercise(store.create("science", Task(objective="Roots")), client))
 
 
+def test_inventory_skips_sage_names_and_keeps_artifacts(tmp_path):
+    async def exercise():
+        async with SandboxManager("star", SandboxConfig(storage_root=tmp_path)) as box:
+            result = await box.execute(
+                "from sage.all import *\nclock = {'a': 1}\nprint(factor(12), matrix([[1]]))"
+            )
+            assert result.status == "ok" and not result.warnings, result
+            assert result.workspace_delta.created == ("clock",)
+            result = await box.execute(
+                "for i in range(300): globals()[f'v{i}'] = i\n"
+                "open('outputs/late.txt', 'w').write('kept')"
+            )
+            assert [a.filename for a in result.artifacts] == ["late.txt"], result
+            assert any("listing is partial" in w for w in result.warnings)
+
+    asyncio.run(exercise())
+
+
 def test_timeout_cancel_and_isolation(tmp_path):
     async def exercise(client):
         config = SandboxConfig(storage_root=tmp_path)

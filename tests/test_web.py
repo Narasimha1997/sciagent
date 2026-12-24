@@ -130,7 +130,7 @@ def test_search_recall_and_citations_survive_restart(tmp_path, ddgs):
     with MemoryStore(db) as store:
         loop = AgentLoop(script, store, search=DDGSSearch(), stream=console, factory=None)
         result = asyncio.run(loop.run(REQUEST))
-        assert result.status == "completed", result
+        assert result.status == "completed_unverified", result
         assert result.usage.tool_calls == 3
         call.assert_called_once_with("rational polynomials", backend="auto", max_results=5)
         assert all(

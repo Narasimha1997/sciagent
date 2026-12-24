@@ -5,20 +5,23 @@ from time import monotonic
 from src.context import ContextManager
 from src.context.renderer import encode
 from src.loop.budget import LoopPolicy
-from src.loop.evaluator import Reviewer, normalize_citations, review
+from src.loop.evaluator import Reviewer, evidence_gap, normalize_citations, review
 from src.memory import MemoryManager
 from src.memory.working import UnknownMemoryReference
 from src.sandbox import InputFile, SandboxConfig, SandboxManager
+from src.sandbox.errors import CleanupError, SandboxError, TransferError
 from src.types.actions import (
     AgentStep,
     DocumentAction,
     ExecuteCode,
     FinalAnswer,
     RecallMemory,
+    VerifyClaim,
     WebSearch,
 )
 from src.types.memory import MemoryUpdate, Source
 from src.types.observations import Observation
+from src.verif import MAX_CLAIMS, Assessment, Verifier
 from src.web.documents import retrieve_document
 from src.web.reader import DocumentError, DocumentReader
 from src.web.search import Search, SearchHit, SearchRateLimited, collect_sources
@@ -53,7 +56,13 @@ class Executor:
         self.documents = documents
         self.checker = checker
         self.sandbox: SandboxManager | None = None
-        self.tools = ["recall_memory", "final_answer"]
+        self.diagnostic: str | None = None
+        self.tools = ["recall_memory", "verify_claim", "final_answer"]
+        self.verifier = Verifier(
+            absolute=policy.absolute_tolerance,
+            relative=policy.relative_tolerance,
+            timeout=policy.verification_timeout,
+        )
         if self.factory:
             self.tools.append("execute_code")
         if self.search:
@@ -98,6 +107,8 @@ class Executor:
                 raise ValueError("Use at most 512 characters for document search.")
         step = self._resolve_subtasks(step)
         if isinstance(action, FinalAnswer):
+            if len(action.claims) > MAX_CLAIMS:
+                raise ValueError(f"Submit at most {MAX_CLAIMS} claims.")
             step = step.model_copy(update={"action": normalize_citations(self.memory, action)})
         try:
             self.memory.validate_step(step)
@@ -109,7 +120,50 @@ class Executor:
             step = step.model_copy(update={"memory_update": MemoryUpdate()})
             self.memory.validate_step(step)
             return step, str(exc)[:320]
+        if isinstance(action, VerifyClaim) and (
+            gap := evidence_gap(self.memory.state, action.claim)
+        ):
+            raise ValueError(gap)
         return step, None
+
+    async def _verify(
+        self, action: FinalAnswer | VerifyClaim
+    ) -> tuple[Observation, list[Assessment]]:
+        start = monotonic()
+        if isinstance(action, FinalAnswer):
+            gaps = list(review(self.memory.state, action, self.checker))
+            claims = action.claims
+            if any(evidence_gap(self.memory.state, claim) for claim in claims):
+                return Observation(status="rejected", content=" ".join(gaps)), []
+        else:
+            gaps = []
+            claims = (action.claim,)
+        if conflict := self.verifier.conflict(self.memory.state, claims):
+            return Observation(status="rejected", content=" ".join((*gaps, conflict))), []
+        checks = await self.verifier.assess(self.memory, claims)
+        strict = isinstance(action, VerifyClaim) or self.policy.require_verified_claims
+        failures = [
+            f"Claim {i} {check.outcome}. {check.details}"
+            for i, (_, check) in enumerate(checks, 1)
+            if check.outcome == "failed"
+            or (check.outcome == "inconclusive" and (strict or check.scope != "unsupported"))
+        ]
+        if failures:
+            gaps.append(" ".join(failures[:8]) + " Correct or withdraw unsupported claims.")
+        if gaps:
+            content = " ".join(gaps)
+        elif isinstance(action, VerifyClaim):
+            content = "Check passed. " + checks[0][1].details
+        else:
+            passed = sum(check.outcome == "passed" for _, check in checks)
+            content = (
+                f"Answer reviewed. {passed} of {len(checks)} claims passed automated checks."
+            )
+        return Observation(
+            status="rejected" if gaps else "success",
+            content=content,
+            duration_ms=int((monotonic() - start) * 1000),
+        ), [pair for pair in checks if strict or pair[1].scope != "unsupported"]
 
     async def execute(
         self,
@@ -128,29 +182,49 @@ class Executor:
                     raise ValueError("Sandbox must share the active memory")
                 for item in self.inputs:
                     await self.sandbox.upload(item)
-            await self.sandbox.execute_step(
-                step,
-                timeout_s=min(remaining, self.config.execution_timeout),
-                input_tokens=inputs,
-                output_tokens=outputs,
-            )
+            try:
+                await self.sandbox.execute_step(
+                    step,
+                    timeout_s=min(remaining, self.config.execution_timeout),
+                    input_tokens=inputs,
+                    output_tokens=outputs,
+                )
+                self.diagnostic = None
+            except (CleanupError, TransferError):
+                raise
+            except SandboxError as exc:
+                if self.memory.state.pending is not None:
+                    raise
+                # Keep host details out of the model context and show them to the caller.
+                self.diagnostic = f"Sandbox unavailable. {exc}"[:500]
+                self.memory.record(
+                    self.memory.begin(step),
+                    Observation(
+                        status="error",
+                        content="The sandbox is unavailable, so the code did not run. Use other "
+                        "evidence, or report the missing calculation in unresolved.",
+                    ),
+                    input_tokens=inputs,
+                    output_tokens=outputs,
+                )
         elif isinstance(action, RecallMemory):
             context.execute_recall(step, input_tokens=inputs, output_tokens=outputs)
         else:
             number = self.memory.begin(step)
             sources: list[Source] = []
             document = None
-            if isinstance(action, FinalAnswer):
-                gap = review(self.memory.state, action, self.checker)
-                result = Observation(
-                    status="rejected" if gap else "success", content=gap or "Answer reviewed."
-                )
+            checks: list[Assessment] = []
+            if isinstance(action, FinalAnswer | VerifyClaim):
+                result, checks = await self._verify(action)
             elif isinstance(action, DocumentAction):
                 assert self.documents is not None
                 try:
                     async with asyncio.timeout(min(remaining, self.policy.document_timeout)):
                         result, sources, document = await retrieve_document(
-                            action, self.memory, self.documents
+                            action,
+                            self.memory,
+                            self.documents,
+                            lambda content: context.fits_observation(step, content),
                         )
                 except TimeoutError:
                     result = Observation(
@@ -167,6 +241,7 @@ class Executor:
                 output_tokens=outputs,
                 sources=sources,
                 document=document,
+                checks=checks,
             )
 
     async def _search(

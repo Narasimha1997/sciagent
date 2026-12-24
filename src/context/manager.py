@@ -1,3 +1,4 @@
+import json
 from collections.abc import Iterable
 
 from src.context.budget import (
@@ -12,7 +13,7 @@ from src.context.conversation import Conversation, ModelContext
 from src.context.renderer import data, decision, encode, observation, prefix
 from src.context.retrieval import changes, retrieve
 from src.memory import MemoryManager, WorkingMemory
-from src.types.actions import AgentStep, RecallMemory
+from src.types.actions import AgentStep, DocumentAction, RecallMemory, WebSearch
 from src.types.memory import Task
 from src.types.observations import Observation
 
@@ -86,6 +87,7 @@ class ContextManager:
         if state.pending:
             raise RuntimeError("Waiting for the pending action to finish")
         additions = Conversation((), self._view.count)
+        sources_visible = []
         for step in state.trajectory[len(self._snapshot.trajectory) :]:
             action = decision(step.action)
             used = self._view.tokens + additions.tokens + additions.cost(action)
@@ -93,8 +95,14 @@ class ContextManager:
             result = observation(
                 additions, step, self.memory.observation(step.observation_id), limit
             )
+            if isinstance(step.action.action, WebSearch | DocumentAction):
+                sources_visible.append(not json.loads(result.content).get("truncated", True))
             additions.append(action, result)
-        delta = changes(self._snapshot, state)
+        delta = changes(
+            self._snapshot,
+            state,
+            compact_sources=bool(sources_visible) and all(sources_visible),
+        )
         if (
             delta["updated"]
             or delta["unavailable"]
@@ -147,6 +155,8 @@ class ContextManager:
             raise ValueError("Token counts cannot be negative")
         if self._pending and self._pending != step:
             raise ValueError("Recall does not match the staged decision")
+        if self._pending is None:
+            self._sync()
         number = self.memory.begin(step)
         try:
             payload = retrieve(self.memory, step.action)
@@ -162,6 +172,28 @@ class ContextManager:
             self._sync()
         return result
 
+    def _room(self, step: AgentStep) -> int:
+        used = self._view.tokens + self._view.cost(decision(step))
+        room = self.policy.observation_limit(used)
+        if self.policy.pressure(used + room) in (Pressure.COMPACT, Pressure.HARD):
+            # Compaction would clip a larger result.
+            room = self.policy.observation_limit(self.policy.capacity)
+        return room
+
+    def fits_observation(self, step: AgentStep, content: str) -> bool:
+        """Tell a tool whether a successful result will reach the model unshortened."""
+        state = self.memory.state
+        message = data(
+            "observation",
+            id=f"obs-{len(state.trajectory) + 1}",
+            generation=state.session_generation,
+            status="success",
+            content=content,
+            truncated=False,
+            artifact_ids=(),
+        )
+        return self._view.cost(message) <= self._room(step)
+
     def _page(self, step: AgentStep, text: str, offset: int) -> Observation:
         if offset >= len(text):
             raise ValueError("Recall offset outside the record")
@@ -170,10 +202,7 @@ class ContextManager:
         required, _ = checkpoint(state, number)
         remaining = self.policy.hard_limit - self._view.cost(*self._view.prefix, required)
         action = compact_action(self._view, step, number, remaining)
-        limit = min(
-            self.policy.observation_limit(self.policy.capacity),
-            remaining - self._view.cost(action),
-        )
+        limit = min(self._room(step), remaining - self._view.cost(action))
 
         def fits(content: str, truncated: bool) -> bool:
             message = data(

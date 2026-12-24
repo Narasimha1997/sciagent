@@ -33,6 +33,7 @@ class SubTask(Record):
     status: TaskStatus = "pending"
     dependencies: Refs = ()
     result_ids: Refs = ()
+    started_at_step: NonNegativeInt | None = None
 
 
 def _default_kind() -> KnowledgeKind:
@@ -54,14 +55,24 @@ class KnowledgeEntry(KnowledgeDraft):
     status: Literal["unverified", "supported", "refuted", "disputed"] = "unverified"
     created_at_step: NonNegativeInt
     subtask_id: Text | None = None
+    assumptions: Refs = ()
 
 
-class Verification(Record):
-    knowledge_id: Text
+class CheckResult(Record):
     method: Literal["numerical", "symbolic", "logical", "source", "formal"]
+    scope: Literal[
+        "recomputation", "identity", "printed_value", "quotation", "unsupported", "host"
+    ] = "host"
     outcome: Literal["passed", "failed", "inconclusive"]
     evidence_ids: Refs
     details: Text
+
+
+class Verification(CheckResult):
+    knowledge_id: Text
+    statement: Text | None = None
+    step_id: PositiveInt | None = None
+    assumptions: Refs = ()
 
 
 class FailureDraft(Record):

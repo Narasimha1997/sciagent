@@ -8,6 +8,9 @@ from src.types.memory import MemoryUpdate, Record, Refs, Text
 class ExecuteCode(Record):
     type: Literal["execute_code"]
     code: Text
+    rerun: bool = Field(
+        default_factory=bool, description="True only for an intentional repeat."
+    )
 
 
 class WebSearch(Record):
@@ -56,6 +59,11 @@ class Claim(Record):
     )
 
 
+class VerifyClaim(Record):
+    type: Literal["verify_claim"]
+    claim: Claim
+
+
 class FinalAnswer(Record):
     type: Literal["final_answer"]
     answer: Text
@@ -76,4 +84,4 @@ class FinalAnswer(Record):
 class AgentStep(Record):
     objective: Text | None = None
     memory_update: MemoryUpdate = Field(default_factory=MemoryUpdate)
-    action: ExecuteCode | WebSearch | DocumentAction | RecallMemory | FinalAnswer
+    action: ExecuteCode | WebSearch | DocumentAction | RecallMemory | VerifyClaim | FinalAnswer

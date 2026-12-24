@@ -16,8 +16,24 @@ def byte_count(text: str) -> int:
 def model_counter(model: str) -> TokenCounter:
     import tiktoken
 
-    encoding = tiktoken.encoding_for_model(model)
+    try:
+        encoding = tiktoken.encoding_for_model(model)
+    except KeyError:
+        encoding = tiktoken.get_encoding("o200k_base")
     return lambda text: len(encoding.encode_ordinary(text))
+
+
+def estimate_tokens(text: str) -> int:
+    """Estimate tokens conservatively at three UTF-8 bytes each."""
+    return (byte_count(text) + 2) // 3
+
+
+def token_counter(model: str) -> TokenCounter:
+    """Use the model tokenizer, or an estimate when it is missing or cannot download."""
+    try:
+        return model_counter(model)
+    except (ImportError, OSError):
+        return estimate_tokens
 
 
 class ContextBudgetError(ValueError):

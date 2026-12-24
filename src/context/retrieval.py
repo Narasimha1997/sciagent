@@ -1,9 +1,33 @@
 from collections.abc import Iterator
 
+from src.context.ranking import WORDS, rank
 from src.context.renderer import encode
 from src.memory import MemoryManager, WorkingMemory
 from src.types.actions import RecallMemory
-from src.types.memory import Record
+from src.types.memory import Record, Source
+
+MAX_MATCHES = 5
+
+
+def _text(value: object) -> str:
+    if isinstance(value, dict):
+        return " ".join(map(_text, value.values()))
+    if isinstance(value, list | tuple):
+        return " ".join(map(_text, value))
+    return value if isinstance(value, str) else ""
+
+
+def _related(index: dict[str, Record], query: str) -> list[str]:
+    """Rank records sharing at least half of the query's distinct words."""
+    keys = list(index)
+    texts = [_text(record.model_dump(mode="json")) for record in index.values()]
+    terms = set(WORDS.findall(query.casefold()))
+    matches = [
+        keys[i]
+        for i in rank(texts, query)
+        if 2 * len(terms.intersection(WORDS.findall(texts[i].casefold()))) >= len(terms)
+    ]
+    return matches[:MAX_MATCHES]
 
 
 def records(state: WorkingMemory) -> Iterator[tuple[str, Record]]:
@@ -20,13 +44,18 @@ def records(state: WorkingMemory) -> Iterator[tuple[str, Record]]:
             yield f"workspace:{name}", item
 
 
-def changes(before: WorkingMemory, after: WorkingMemory) -> dict[str, object]:
+def changes(
+    before: WorkingMemory, after: WorkingMemory, *, compact_sources: bool = False
+) -> dict[str, object]:
     old = dict(records(before))
     updated = {}
     for key, value in records(after):
         previous = old.pop(key, None)
         if value != previous:
-            updated[key] = value.model_dump(mode="json")
+            if isinstance(value, Source) and (compact_sources or previous):
+                updated[key] = value.model_dump(mode="json", exclude={"excerpts"})
+            else:
+                updated[key] = value.model_dump(mode="json")
     return {
         "generation": after.session_generation,
         "updated": updated,
@@ -50,6 +79,8 @@ def retrieve(memory: MemoryManager, request: RecallMemory) -> str:
         for key, record in index.items():
             if query in record.model_dump_json().casefold():
                 ids[key] = None
+        if not ids:
+            ids = dict.fromkeys(_related(index, request.query))
     if not ids:
         return "{}"
 

@@ -12,7 +12,8 @@ A `RunResult` includes the run ID, status, stop reason, answer or partial findin
 
 | Status | Meaning |
 | --- | --- |
-| `completed` | The answer satisfies the requested scope and applicable evidence checks. Record caveats about generalization in `answer.limitations`. |
+| `completed` | The answer satisfies the requested scope and applicable evidence checks, and every claim passed an automated check. Record caveats about generalization in `answer.limitations`. |
+| `completed_unverified` | The answer passed review, but at least one claim has no passing automated check. See `unverified_claims`. |
 | `partial` | Requested work remains open because of missing data, an unresolved check, or a spent budget. Include missing results in `unresolved`. |
 | `cancelled` | The caller stopped the run. Cancel pending work and preserve the last committed observation. |
 | `failed` | A service, configuration, or storage failure prevents a trustworthy result. Return a diagnostic with no secrets. |

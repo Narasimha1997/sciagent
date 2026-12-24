@@ -50,6 +50,12 @@ class MemoryStore:
                 document TEXT NOT NULL,
                 PRIMARY KEY (run_id, source_id, format)
             );
+            CREATE TABLE IF NOT EXISTS model_failures (
+                run_id TEXT NOT NULL REFERENCES memory_runs(run_id),
+                sequence INTEGER NOT NULL,
+                raw TEXT NOT NULL,
+                PRIMARY KEY (run_id, sequence)
+            );
         """)
 
     def __enter__(self) -> Self:
@@ -186,6 +192,21 @@ class MemoryStore:
             )
             if result.rowcount != 1:
                 raise StaleMemoryError("Run changed during event commit")
+
+    def save_failure(self, run_id: str, sequence: int, raw: str) -> None:
+        with self._db:
+            self._db.execute(
+                "INSERT INTO model_failures VALUES (?, ?, ?)", (run_id, sequence, raw)
+            )
+
+    def failures(self, run_id: str) -> dict[int, str]:
+        """Return rejected model replies keyed by their model_failed event sequence."""
+        return dict(
+            self._db.execute(
+                "SELECT sequence, raw FROM model_failures WHERE run_id = ? ORDER BY sequence",
+                (run_id,),
+            ).fetchall()
+        )
 
     def events(self, run_id: str) -> tuple[LoopEvent, ...]:
         rows = self._db.execute(

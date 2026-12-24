@@ -4,12 +4,13 @@ from enum import StrEnum
 from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveFloat, PositiveInt
 
 from src.types.actions import FinalAnswer
-from src.types.memory import Citation, Record, Refs, Task, Text
+from src.types.memory import Citation, Record, Refs, Task, Text, Verification
 
 
 class RunStatus(StrEnum):
     RUNNING = "running"
     COMPLETED = "completed"
+    COMPLETED_UNVERIFIED = "completed_unverified"
     PARTIAL = "partial"
     CANCELLED = "cancelled"
     FAILED = "failed"
@@ -76,6 +77,10 @@ class RunResult(Record):
     artifact_ids: Refs
     usage: Usage
     citations: tuple[Citation, ...] = ()
+    verifications: tuple[Verification, ...] = ()
+    unverified_claims: Refs = ()
+    draft: FinalAnswer | None = None
+    draft_feedback: str | None = None
     diagnostic: str | None = None
 
 
@@ -86,6 +91,9 @@ class Progress(Record):
     failures: int = 0
     stagnant: int = 0
     signals: Refs = ()
+    calculations: Refs = ()
+    last_output: str = ""
+    outputs: Refs = ()
 
 
 class AgentState(BaseModel):
@@ -98,6 +106,9 @@ class AgentState(BaseModel):
     last_step: int = 0
     feedback: str = ""
     retries: int = 0
+    transient_retries: int = 0
+    last_rejection: str = ""
+    rejection_count: int = 0
     status: RunStatus = RunStatus.RUNNING
     stop_reason: StopReason | None = None
     result: RunResult | None = None

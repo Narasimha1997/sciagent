@@ -1,9 +1,8 @@
-import math
-import re
-from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
 from time import monotonic
 
+from src.context.ranking import rank
 from src.context.renderer import encode
 from src.memory import MemoryManager
 from src.types.actions import DocumentAction, ReadPDF, SearchDocument, WebFetch
@@ -13,8 +12,8 @@ from src.web.reader import DocumentError, DocumentReader, arxiv_pdf
 
 PASSAGE_SIZE = 880
 OVERLAP = 140
-RESULT_COUNT = 2
-WORDS = re.compile(r"[^\W_]+")
+MIN_RESULTS = 2
+MAX_RESULTS = 6
 
 
 @dataclass(frozen=True)
@@ -50,26 +49,14 @@ def _passages(document: Document, page: int | None) -> list[Passage]:
 
 
 def _rank(passages: list[Passage], query: str) -> list[Passage]:
-    terms = set(WORDS.findall(query.casefold()))
-    frequencies: Counter[str] = Counter()
-    hits = []
-    for passage in passages:
-        counts = Counter(w for w in WORDS.findall(passage.text.casefold()) if w in terms)
-        if counts:
-            hits.append((passage, counts))
-            frequencies.update(counts.keys())
-    weights = {w: math.log(1 + len(passages) / n) for w, n in frequencies.items()}
-
-    def score(hit: tuple[Passage, Counter[str]]) -> float:
-        passage, counts = hit
-        phrase = query.casefold() in passage.text.casefold()
-        return int(phrase) + sum(weights[w] * n / (n + 1) for w, n in counts.items())
-
-    return [p for p, _ in sorted(hits, key=score, reverse=True)]
+    return [passages[i] for i in rank([p.text for p in passages], query)]
 
 
 async def retrieve_document(
-    action: DocumentAction, memory: MemoryManager, reader: DocumentReader
+    action: DocumentAction,
+    memory: MemoryManager,
+    reader: DocumentReader,
+    fits: Callable[[str], bool] | None = None,
 ) -> tuple[Observation, list[Source], Document | None]:
     start = monotonic()
     sources = memory.state.sources
@@ -96,16 +83,31 @@ async def retrieve_document(
     if action.query:
         matches = _rank(matches, action.query)
     offset = action.offset
-    selected = matches[offset : offset + RESULT_COUNT]
+    selected = matches[offset : offset + MAX_RESULTS]
     known = {
         s.location: s
         for s in sources.values()
         if s.location and s.provider == document.format and s.location.source_id == source.id
     }
     new_sources: list[Source] = []
-    results = []
+    results: list[dict[str, object]] = []
+
+    def render() -> str:
+        end = offset + len(results)
+        payload: dict[str, object] = {
+            "source_id": source.id,
+            "format": document.format,
+            "page_count": len(document.pages) if document.format == "pdf" else None,
+            "passages": results,
+            "next_offset": end if end < len(matches) else None,
+        }
+        if not results:
+            payload["error"] = "No passages here. Check page and offset or try different terms."
+        return encode(payload)
+
     for passage in selected:
         evidence = known.get(passage.location)
+        added = evidence is None
         if evidence is None:
             evidence = Source(
                 id=f"S{len(sources) + len(new_sources) + 1}",
@@ -125,20 +127,15 @@ async def retrieve_document(
                 "text": passage.text,
             }
         )
-    end = offset + len(results)
-    payload = {
-        "source_id": source.id,
-        "format": document.format,
-        "page_count": len(document.pages) if document.format == "pdf" else None,
-        "passages": results,
-        "next_offset": end if end < len(matches) else None,
-    }
-    if not results:
-        payload["error"] = "No passages here. Check page and offset or try different terms."
+        if len(results) > MIN_RESULTS and not (fits and fits(render())):
+            results.pop()
+            if added:
+                new_sources.pop()
+            break
     return (
         Observation(
             status="success" if results else "error",
-            content=encode(payload),
+            content=render(),
             duration_ms=int((monotonic() - start) * 1000),
         ),
         new_sources,

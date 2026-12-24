@@ -90,6 +90,7 @@ def test_incomplete_inventory_distinguishes_output_clipping(tmp_path, truncated)
             assert result.truncated is truncated
             status = "truncated" if truncated else "complete"
             assert f"Captured output is {status}." in result.observation().content
+            assert "Workspace listing is partial" in result.observation().content
 
     asyncio.run(exercise())
 

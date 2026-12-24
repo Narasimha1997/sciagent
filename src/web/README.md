@@ -71,7 +71,7 @@ Use `web_fetch` for a webpage.
   preserving the paper version. PDF pages start at 1.
 - A query ranks passages by matching terms, their rarity in the document,
   and exact phrases. With a null query, passages follow document order.
-  Each call returns up to two passages. Repeat the action with its
+  Each call returns two to six passages, depending on the free context. Repeat the action with its
   `next_offset` for more results. A null offset in the response marks the end.
 - Cite the returned passage ID, for example `S6`. The original search snippet
   remains at `S1`. Each citation includes the final URL and a `location` with

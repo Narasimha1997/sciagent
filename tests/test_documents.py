@@ -104,7 +104,7 @@ def test_pdf_search_recall_review_and_restart(tmp_path, monkeypatch):
             stream=console,
         )
         result = asyncio.run(loop.run(REQUEST))
-        assert result.status == "completed", result
+        assert result.status == "completed_unverified", result
         assert result.usage.tool_calls == 5
         download.assert_awaited_once_with(httpx.URL("https://arxiv.org/pdf/1234.56789v2"))
         rid = result.run_id
@@ -203,7 +203,7 @@ def test_extraction_failure_is_recoverable(monkeypatch, body):
             factory=None,
         )
         result = asyncio.run(loop.run(REQUEST))
-        assert result.status == "completed", result
+        assert result.status == "completed_unverified", result
         assert store.observation(result.run_id, "obs-2").status == "error"
         assert store.document(result.run_id, "S1") is None
 
@@ -222,7 +222,7 @@ def test_document_deadline(monkeypatch):
             policy=LoopPolicy(document_timeout=0.05),
         )
         result = asyncio.run(loop.run(REQUEST))
-        assert result.status == "completed"
+        assert result.status == "completed_unverified"
         assert store.observation(result.run_id, "obs-2").status == "timeout"
         assert store.document(result.run_id, "S1") is None
 
@@ -300,7 +300,7 @@ def test_source_can_have_distinct_html_and_pdf_passages(monkeypatch):
             model, store, search=Search(), documents=DocumentReader(), factory=None
         )
         result = asyncio.run(loop.run(REQUEST))
-        assert result.status == "completed", result
+        assert result.status == "completed_unverified", result
         assert mock.await_count == 2
         state = store.load(result.run_id)
         assert state.sources["S2"].excerpts == ("PDF variance.",)

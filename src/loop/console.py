@@ -6,6 +6,7 @@ from src.types.actions import (
     ExecuteCode,
     ReadPDF,
     RecallMemory,
+    VerifyClaim,
     WebSearch,
 )
 from src.types.events import EventType, LoopEvent
@@ -77,6 +78,8 @@ class ConsoleStream:
                 )
                 if action.query:
                     self._write(_block(action.query))
+            elif isinstance(action, VerifyClaim):
+                self._write(f"  Verify claim\n{_block(action.claim.statement)}")
             elif isinstance(action, RecallMemory):
                 refs = ", ".join(action.ids)
                 query = f"query={action.query!r}" if action.query else ""
@@ -110,10 +113,26 @@ class ConsoleStream:
             self._write("  Answer\n" + _block(result.answer.answer))
             if result.answer.limitations:
                 self._write("  Limitations\n" + _block("\n".join(result.answer.limitations)))
-        elif result.findings:
+        elif result.draft:
+            self._write("  Rejected draft\n" + _block(result.draft.answer))
+            self._write("  Reason\n" + _block(result.draft_feedback or ""))
+        if not result.answer and result.findings:
             self._write("  Findings\n" + _block("\n".join(result.findings)))
         if result.unresolved:
             self._write("  Unresolved\n" + _block("\n".join(result.unresolved)))
+        if result.verifications:
+            self._write("  Verification")
+            for check in result.verifications:
+                self._write(
+                    _block(
+                        f"[{check.knowledge_id}] {check.method} · {check.outcome} · "
+                        f"{check.statement or check.knowledge_id}\n{check.details}"
+                    )
+                )
+        if result.unverified_claims:
+            self._write(
+                f"  Claims without a passing automated check  {len(result.unverified_claims)}"
+            )
         if result.evidence_ids:
             self._write("  Evidence\n" + _block(", ".join(result.evidence_ids)))
         if result.citations:

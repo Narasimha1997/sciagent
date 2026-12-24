@@ -3,6 +3,7 @@ import logging
 import sqlite3
 import sys
 from collections.abc import Callable, Iterable
+from contextlib import suppress
 from datetime import UTC, datetime
 from time import monotonic
 from typing import TextIO
@@ -13,9 +14,10 @@ from src.context.budget import TokenCounter, byte_count
 from src.context.renderer import data
 from src.loop.budget import LoopPolicy, allowance, charge, exhausted
 from src.loop.console import ConsoleStream
-from src.loop.evaluator import Reviewer, evaluate
+from src.loop.evaluator import Reviewer, evaluate, fingerprint
 from src.loop.executor import Executor, SandboxFactory, sandbox_factory
 from src.loop.model import INSTRUCTIONS, Model, ModelReply, StreamingModel
+from src.loop.strategy import duplicate, guidance
 from src.memory import MemoryManager, MemoryStore
 from src.sandbox import InputFile, SandboxConfig
 from src.types.actions import AgentStep, ExecuteCode, FinalAnswer
@@ -267,10 +269,24 @@ class _Run:
             self.emit(EventType.DECISION_RECEIVED, step.action.type, step=step)
             try:
                 step, skipped = self.executor.prepare(step)
+                if repeat := duplicate(self.memory, step):
+                    raise ValueError(repeat)
             except ValueError as exc:
                 s.feedback = str(exc)[:320]
+                signature = fingerprint(step.action.type + s.feedback)
+                s.rejection_count = (
+                    s.rejection_count + 1 if signature == s.last_rejection else 1
+                )
+                s.last_rejection = signature
                 self.emit(EventType.DECISION_REJECTED, s.feedback)
+                if s.rejection_count >= self.policy.repeat_after:
+                    return StopReason.STAGNATION
+                if s.rejection_count >= self.policy.change_after_errors:
+                    s.feedback = "Replan before retrying. " + s.feedback
+                    self.emit(EventType.REFLECTION_TRIGGERED, s.feedback)
                 continue
+            s.last_rejection = ""
+            s.rejection_count = 0
             if skipped:
                 self.emit(EventType.MEMORY_UPDATE_SKIPPED, skipped)
             if self.remaining() <= 0:
@@ -292,6 +308,7 @@ class _Run:
 
     async def _context(self) -> ModelContext:
         s = self.state
+        seconds = max(0, int(self.remaining()))
         note = data(
             "controller",
             feedback=s.feedback,
@@ -299,7 +316,8 @@ class _Run:
             remaining_calls=s.budget.max_model_calls - s.usage.model_calls,
             remaining_tools=s.budget.max_tool_calls - s.usage.tool_calls,
             remaining_tokens=s.budget.max_output_tokens - s.usage.output_tokens,
-            remaining_seconds=max(0, int(self.remaining())),
+            remaining_seconds=seconds,
+            **guidance(s, self.memory.state, self.policy, seconds),
         )
         extra = self.host.count_tokens(note.model_dump_json()) + 1
         view = self.context.get_context()
@@ -367,23 +385,38 @@ class _Run:
         ):
             return StopReason.COST_LIMIT
         if reply.error is None and reply.step is not None:
-            s.retries = 0
+            s.retries = s.transient_retries = 0
             return reply.step, inputs, outputs
         error = reply.error or "invalid"
         s.retries += 1
-        s.feedback = "Return a complete, valid AgentStep." if error == "invalid" else s.feedback
+        s.transient_retries += int(error == "transient")
+        if error == "invalid":
+            s.feedback = reply.diagnostic or "Return a complete, valid AgentStep."
         if error == "refusal":
             s.stop_reason = StopReason.REFUSAL
-        elif error == "fatal" or s.retries > self.policy.max_retries:
-            self.diagnostic = f"Model request failed ({error})."
+        elif (
+            error == "fatal"
+            or s.transient_retries > self.policy.max_transient_retries
+            or s.retries - s.transient_retries > self.policy.max_retries
+        ):
+            self.diagnostic = reply.diagnostic or f"Model request failed ({error})."
             s.stop_reason = StopReason.FATAL_ERROR
-        self.emit(EventType.MODEL_FAILED, error)
+        self.emit(EventType.MODEL_FAILED, reply.diagnostic or error)
+        if reply.raw:
+            with suppress(sqlite3.Error):
+                self.host.store.save_failure(s.run_id, s.sequence, reply.raw)
         if s.stop_reason:
             return s.stop_reason
         if reason := exhausted(s):
             return reason
         if error == "transient":
-            delay = self.policy.retry_delay * 2 ** (s.retries - 1)
+            delay = max(
+                min(
+                    self.policy.retry_delay * 2 ** (s.transient_retries - 1),
+                    self.policy.max_retry_delay,
+                ),
+                reply.retry_after or 0,
+            )
             if delay >= self.remaining():
                 return StopReason.TIME_LIMIT
             await asyncio.sleep(delay)
@@ -464,6 +497,31 @@ class _Run:
             ]
             gaps = tuple(dict.fromkeys((memory.task.objective, *pending)))
         refs = tuple(dict.fromkeys(evidence))
+        passed = [
+            check
+            for check in memory.verifications
+            if check.step_id == len(memory.trajectory) and check.outcome == "passed"
+        ]
+        unverified = tuple(
+            c.statement
+            for c in (answer.claims if answer else ())
+            if not any(
+                check.statement == c.statement
+                and check.assumptions == c.assumptions
+                and set(check.evidence_ids).issubset(c.evidence_ids)
+                for check in passed
+            )
+        )
+        if status == RunStatus.COMPLETED and unverified:
+            status = RunStatus.COMPLETED_UNVERIFIED
+        draft = feedback = None
+        if answer is None:
+            for step in reversed(memory.trajectory):
+                if isinstance(step.action.action, FinalAnswer):
+                    observation = self.memory.observation(step.observation_id)
+                    if observation.status == "rejected":
+                        draft, feedback = step.action.action, observation.content
+                    break
         return RunResult(
             run_id=memory.run_id,
             status=status,
@@ -471,11 +529,15 @@ class _Run:
             answer=answer,
             findings=tuple(entry.statement for entry in facts),
             evidence_ids=refs,
+            verifications=memory.verifications,
+            unverified_claims=unverified,
+            draft=draft,
+            draft_feedback=feedback,
             citations=tuple(
                 memory.sources[ref].citation() for ref in refs if ref in memory.sources
             ),
             unresolved=gaps,
             artifact_ids=tuple(dict.fromkeys(artifacts)),
             usage=self.state.usage,
-            diagnostic=self.diagnostic,
+            diagnostic=self.diagnostic or self.executor.diagnostic,
         )

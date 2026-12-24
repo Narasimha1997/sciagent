@@ -333,7 +333,10 @@ class SandboxManager:
             warnings.append("Earlier statements may have changed the workspace.")
         if cell.incomplete:
             output = "truncated" if cell.truncated or clipped else "complete"
-            warnings.append(f"Workspace inventory incomplete. Captured output is {output}.")
+            warnings.append(
+                "Workspace listing is partial because it reached its item limit. "
+                f"Captured output is {output}."
+            )
         for item in cell.items:
             if item.name.startswith(("/workspace/outputs/", "/workspace/plots/")) and (
                 item.name in delta.created or item.name in delta.modified

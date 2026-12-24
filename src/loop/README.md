@@ -50,8 +50,9 @@ Set `AGENT_MATH_DOCKER_TESTS=1` to include the real SageMath test.
 ## Live console
 
 From the project root, run `uv run python main_test.py` with the model environment
-variables above. The default example uses DDGS to find the Transformer paper,
-reads the PDF and runs a scaled dot-product attention experiment in the SageMath sandbox.
+variables above. The default example uses DDGS to find Lamport's logical clocks paper,
+reads the PDF and tests the clock condition on a recorded execution in the SageMath sandbox.
+The host checks the answer against its own calculation and lists the features exercised.
 It streams progress to stderr and prints the final
 `RunResult` as JSON on stdout. To watch the run while saving its result, use
 
@@ -104,6 +105,11 @@ Treat captured logs as private since they can contain code, inputs and results.
 
 Put caveats about scope and generalization in `answer.limitations`. A worked
 example can be complete even if it tells us little about a population.
+An accepted answer is `completed` when every claim passed an automated check,
+and `completed_unverified` otherwise. If a run ends after a rejected answer,
+`RunResult.draft` and `draft_feedback` keep that answer and the corrections.
+Review lists all corrections together.
+
 Reserve `answer.unresolved` for requested results that are missing or lack
 evidence. Those gaps yield a partial result and appear in `RunResult.unresolved`.
 
@@ -112,7 +118,30 @@ observation IDs for calculations. If the same claim also lists a redundant
 search, document or recall observation, the loop removes that reference
 before review. Retrieval observations alone cannot support claims.
 
+## Verification and replanning
+
+The [claim verifier](../verif/README.md) runs during final review. Use
+`verify_claim` for an earlier check, or `--strict-verification` to require
+passing checks on all submitted claims. Check failures include a correction
+or a counterexample when available.
+
+Each controller message lists recent calculation, passage, supported and
+conflicting IDs. It recommends investigation, review, synthesis, replanning
+or finishing based on progress and remaining resources. Full source text
+stays available through recall even when repeated excerpts are omitted from
+memory updates.
+
+Repeating the last successful complete cell in the current interpreter
+requires `rerun=true`. A failed cell, changed interpreter or intervening cell
+allows a fresh attempt. Immediate repeats of successful document requests
+and checks return a reference to the existing result. Three identical
+decision rejections stop the run by default. Invalid structured replies
+report the failing field and validation category when available.
+
 ## Budgets and recovery
+
+The first ready subtask starts automatically. Completing it links the successful
+tool results obtained since it started, which counts as progress.
 
 Use task IDs such as `T1` in `completed_subtasks`, prior knowledge IDs such as
 `K1` in `depends_on`, and sources or observations in `evidence_ids`. The loop
@@ -125,14 +154,29 @@ introduce assumptions require correction so review can account for them.
 The defaults allow 30 iterations, 20 model requests including retries, 16 tool
 calls, 16,000 generated tokens and 600 seconds. A request can lower the host
 limits. Each call reserves up to 4,096 generated tokens before dispatch.
-Missing usage retains the reservation and increments `usage.estimated_calls`.
+The controller sets aside up to `LoopPolicy.final_token_reserve` (3,000
+by default, or a fifth of a smaller budget with a floor of 1,024) while enough
+budget remains for another turn. Near the token limit, in the last
+`LoopPolicy.finish_calls` requests (3 by default, fewer for small budgets) or
+when tools are exhausted, it requests a final answer. The spare requests allow
+corrections to a rejected answer. Missing usage retains the reservation and increments `usage.estimated_calls`.
 Cost limits require host-supplied `LoopPolicy(pricing=Pricing(...))` with rates
 in USD per million tokens. Cost estimates use a conservative input allowance
 and omit provider-specific discounts. Refusals end the run immediately.
 
+Rate limits, server errors and lost connections are retried up to
+`max_transient_retries` times (5 by default) with exponential backoff. The loop
+waits longer if the provider sends `Retry-After`. Invalid replies have a separate
+limit, `max_retries`. Every retry counts as a model request. Use
+`store.failures(run_id)` to read the raw text of rejected replies.
+
+If the sandbox cannot start, the model receives an error observation and can
+finish with other evidence. `RunResult.diagnostic` gives the cause.
+
 Two equivalent failures prompt a different implementation. Three repeated
 actions prompt a strategy change. A further repetition ends the investigation.
-Five turns without progress request replanning in the next decision. Ten
+Five turns without progress request replanning in the next decision. A
+calculation with new output pauses this count without resetting it. Ten
 consecutive stagnant turns return partial findings. Tune these thresholds
 with `LoopPolicy`. Exhaustion produces a report from stored evidence without
 another model call.

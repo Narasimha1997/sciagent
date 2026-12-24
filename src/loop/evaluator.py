@@ -10,6 +10,7 @@ from src.types.actions import (
     ExecuteCode,
     FinalAnswer,
     RecallMemory,
+    VerifyClaim,
     WebSearch,
 )
 from src.types.observations import Observation
@@ -58,40 +59,55 @@ def normalize_citations(memory: MemoryManager, answer: FinalAnswer) -> FinalAnsw
     return answer.model_copy(update={"claims": tuple(normalize(c) for c in answer.claims)})
 
 
-def review(memory: WorkingMemory, answer: FinalAnswer, checker: Reviewer | None) -> str | None:
+def evidence_gap(memory: WorkingMemory, claim: Claim) -> str | None:
+    if not claim.evidence_ids:
+        return "Each conclusion needs original evidence. Move conjectures to unresolved."
+    for ref in claim.evidence_ids:
+        if ref in memory.sources and not memory.sources[ref].excerpts:
+            return f"{ref} is missing an excerpt."
+        if ref.startswith("obs-"):
+            action = memory.trajectory[int(ref[4:]) - 1].action.action
+            if isinstance(action, WebSearch):
+                return f"Replace {ref} in evidence_ids with a source S ID from web_search."
+            if isinstance(action, DocumentAction):
+                return f"Replace {ref} in evidence_ids with the passage S ID from the reader."
+    return None
+
+
+def review(
+    memory: WorkingMemory, answer: FinalAnswer, checker: Reviewer | None
+) -> tuple[str, ...]:
+    """Return every correction so one revision can address them together."""
+    gaps = []
     if not answer.claims and not answer.unresolved:
-        return "Provide claims with evidence IDs or explicitly list unresolved questions."
-    for claim in answer.claims:
-        if not claim.evidence_ids:
-            return "Each conclusion needs original evidence. Move conjectures to unresolved."
-        for ref in claim.evidence_ids:
-            if ref in memory.sources and not memory.sources[ref].excerpts:
-                return f"{ref} is missing an excerpt."
-            if ref.startswith("obs-"):
-                action = memory.trajectory[int(ref[4:]) - 1].action.action
-                if isinstance(action, WebSearch):
-                    return f"Replace {ref} in evidence_ids with a source S ID from web_search."
-                if isinstance(action, DocumentAction):
-                    return (
-                        f"Replace {ref} in evidence_ids with the passage S ID from the reader."
-                    )
+        gaps.append("Provide claims with evidence IDs or explicitly list unresolved questions.")
+    for number, claim in enumerate(answer.claims, 1):
+        if gap := evidence_gap(memory, claim):
+            gaps.append(f"Claim {number}: {gap}")
         for entry in memory.knowledge.values():
-            if entry.status in {"disputed", "refuted"} and entry.statement == claim.statement:
-                return f"Resolve the conflict with {entry.id} or withdraw this claim."
+            if (
+                entry.status in {"disputed", "refuted"}
+                and entry.statement.strip() == claim.statement.strip()
+            ):
+                gaps.append(f"Resolve the conflict with {entry.id} or withdraw this claim.")
     if not answer.unresolved:
         for entry in memory.knowledge.values():
             if entry.status == "disputed":
-                return f"Resolve the disputed finding {entry.id} or report the gap."
+                gaps.append(f"Resolve the disputed finding {entry.id} or report the gap.")
             if (
                 entry.kind == "assumption"
                 and entry.status != "refuted"
                 and not any(entry.statement in c.assumptions for c in answer.claims)
             ):
-                return f"State the assumption from {entry.id} explicitly in claim assumptions."
+                gaps.append(
+                    f"State the assumption from {entry.id} explicitly in claim assumptions."
+                )
         for output in memory.task.required_outputs:
             if output.casefold() not in answer.answer.casefold():
-                return f"Include the requested output under the label {output!r}."
-    return checker(memory, answer) if checker else None
+                gaps.append(f"Include the requested output under the label {output!r}.")
+    if checker and (gap := checker(memory, answer)):
+        gaps.append(gap)
+    return tuple(dict.fromkeys(gaps))
 
 
 def fingerprint(text: str) -> str:
@@ -128,27 +144,52 @@ def evaluate(
     signals.update(ref for k in memory.knowledge.values() for ref in k.evidence_ids)
     signals.update(t.id for t in memory.plan if t.status == "completed" and t.result_ids)
     signals.update(
-        fingerprint(c.model_dump_json()) for c in memory.verifications if c.outcome == "passed"
+        fingerprint(c.model_dump_json(exclude={"step_id"}))
+        for c in memory.verifications
+        if c.outcome == "passed"
     )
     signals.update(
         fingerprint(s.url if not s.location else s.url + s.location.model_dump_json())
         for s in memory.sources.values()
         if s.excerpts
     )
+    calculations = previous.calculations
+    output = previous.last_output
+    repeated_output = False
+    outputs = previous.outputs
+    new_output = False
+    if (
+        isinstance(action, ExecuteCode)
+        and result.status == "success"
+        and result.content.strip()
+    ):
+        output = fingerprint(result.content.strip())
+        repeated_output = output == previous.last_output and not result.truncated
+        new_output = output not in outputs
+        if new_output:
+            outputs = (*outputs, output)
+        calculations = (*calculations, memory.trajectory[-1].observation_id)
     progress = Progress(
+        calculations=calculations,
+        last_output=output,
+        outputs=outputs,
         last_action=signature,
         repetitions=previous.repetitions + 1 if signature == previous.last_action else 1,
         last_error=error,
         failures=previous.failures + 1
         if error and error == previous.last_error
         else int(bool(error)),
-        stagnant=0 if signals.difference(previous.signals) else previous.stagnant + 1,
+        # A new calculation pauses the stagnation count. Only new evidence resets it.
+        stagnant=0
+        if signals.difference(previous.signals)
+        else previous.stagnant + int(not new_output),
         signals=tuple(sorted(signals)),
     )
     if progress.failures >= policy.change_after_errors:
         return (
             progress,
-            "Repeated failure. Try a different implementation.",
+            "Repeated failure. Try a different implementation. "
+            + (result.content[:1000] if isinstance(action, FinalAnswer | VerifyClaim) else ""),
             progress.failures > policy.change_after_errors,
         )
     if progress.repetitions >= policy.repeat_after:
@@ -162,5 +203,13 @@ def evaluate(
             progress,
             "Review failed approaches and assumptions. Replan and seek new evidence.",
             progress.stagnant >= 2 * policy.reflect_after,
+        )
+    if isinstance(action, FinalAnswer | VerifyClaim) and result.status == "rejected":
+        return progress, result.content[:1000], False
+    if repeated_output:
+        return (
+            progress,
+            "Same output as the previous calculation. Reuse the evidence or test a different invariant.",
+            False,
         )
     return progress, "", False
