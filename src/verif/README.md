@@ -49,6 +49,21 @@ arbitrary function, parse LaTeX, or interpret natural-language assumptions.
 A failed identity under additional assumptions remains inconclusive until
 the counterexample's applicability can be established.
 
+## Claims written as sentences
+
+When a claim is an ordinary sentence, the verifier looks for parts it can confirm:
+
+- calculations such as `1 - 0.47 = 0.53`, recomputed and allowed to round to the stated decimals
+- numbers with at least four significant digits that appear in the cited output or passage
+- quotations of at least eight words that appear in the cited passage
+
+If something matches and nothing it looked for is missing, the check has scope `partial`,
+outcome `inconclusive` and details such as `Found in obs-4: 0.5310044`. It never counts as a
+pass: finding a number doesn't show that the sentence describes it correctly. Short numbers
+and years turn up by chance, so they are listed as too short to confirm or left out.
+A calculation that doesn't match keeps the claim unverified but doesn't reject the answer,
+because the text around it can change its meaning, as in `3 * 5 = 1 mod 7`.
+
 ## Review policy
 
 ```python

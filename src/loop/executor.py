@@ -146,7 +146,10 @@ class Executor:
             f"Claim {i} {check.outcome}. {check.details}"
             for i, (_, check) in enumerate(checks, 1)
             if check.outcome == "failed"
-            or (check.outcome == "inconclusive" and (strict or check.scope != "unsupported"))
+            or (
+                check.outcome == "inconclusive"
+                and (strict or check.scope not in {"partial", "unsupported"})
+            )
         ]
         if failures:
             gaps.append(" ".join(failures[:8]) + " Correct or withdraw unsupported claims.")
@@ -156,14 +159,22 @@ class Executor:
             content = "Check passed. " + checks[0][1].details
         else:
             passed = sum(check.outcome == "passed" for _, check in checks)
+            partial = sum(check.scope == "partial" for _, check in checks)
             content = (
                 f"Answer reviewed. {passed} of {len(checks)} claims passed automated checks."
+                + (f" {partial} more partly checked." if partial else "")
             )
         return Observation(
             status="rejected" if gaps else "success",
             content=content,
             duration_ms=int((monotonic() - start) * 1000),
-        ), [pair for pair in checks if strict or pair[1].scope != "unsupported"]
+        ), [
+            pair
+            for pair in checks
+            if strict
+            or pair[1].scope not in {"partial", "unsupported"}
+            or (pair[1].scope == "partial" and not gaps)
+        ]
 
     async def execute(
         self,

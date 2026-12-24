@@ -62,7 +62,13 @@ class KnowledgeEntry(KnowledgeDraft):
 class CheckResult(Record):
     method: Literal["numerical", "symbolic", "logical", "source", "formal"]
     scope: Literal[
-        "recomputation", "identity", "printed_value", "quotation", "unsupported", "host"
+        "recomputation",
+        "identity",
+        "printed_value",
+        "quotation",
+        "partial",
+        "unsupported",
+        "host",
     ] = "host"
     outcome: Literal["passed", "failed", "inconclusive"]
     evidence_ids: Refs

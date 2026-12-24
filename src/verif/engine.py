@@ -15,6 +15,7 @@ from src.memory import MemoryManager, WorkingMemory
 from src.types.actions import Claim, ExecuteCode
 from src.types.memory import CheckResult
 from src.types.observations import Observation
+from src.verif import prose
 
 Outcome = Literal["passed", "failed", "inconclusive"]
 Assessment = tuple[Claim, CheckResult]
@@ -25,6 +26,8 @@ Value = Fraction | bool
 LABEL = re.compile(r"([a-zA-Z][a-zA-Z0-9_ -]{0,63}):\s*(.+)")
 ARITHMETIC = re.compile(r"(?:[0-9eE +.*/()^~≈=\-]|sqrt|exp|log|sin|cos)+")
 MAX_CLAIMS = 32
+MAX_EQUATIONS = 64
+UNSUPPORTED = "Provide a verbatim sentence, a labeled value, or a checkable equation."
 
 
 @dataclass(frozen=True)
@@ -222,6 +225,87 @@ class Verifier:
             f"atol={self.absolute}, rtol={self.relative}.{note}{conflict}",
         )
 
+    async def _partial(
+        self, state: WorkingMemory, claims: dict[int, Claim], outputs: dict[str, Observation]
+    ) -> dict[int, CheckResult]:
+        """Check the quotes, calculations and numbers inside prose claims."""
+        sums = {i: prose.equations(claim.statement) for i, claim in claims.items()}
+        statements = list(
+            dict.fromkeys(f"rounded:{a}={b}" for found in sums.values() for a, b in found)
+        )[:MAX_EQUATIONS]
+        verdicts: dict[str, str] = {}
+        if statements:
+            results = await _math(statements, self.absolute, self.relative, self.timeout)
+            verdicts = {s: r[0] for s, r in zip(statements, results, strict=True)}
+        texts = {
+            ref: outputs[ref].content
+            if ref in outputs
+            else "\n".join(state.sources[ref].excerpts)
+            for ref in dict.fromkeys(r for claim in claims.values() for r in claim.evidence_ids)
+        }
+        known = prose.index(texts)
+
+        def close(a: float, b: float) -> bool:
+            return math.isclose(a, b, rel_tol=self.relative, abs_tol=0)
+
+        checked = {}
+        for i, claim in claims.items():
+            text = claim.statement[: prose.MAX_LENGTH]
+            notes: list[str] = []
+            missing: list[str] = []
+            refs: list[str] = []
+            settled: set[str] = set()
+            for quote in prose.quotes(text):
+                ref = next(
+                    (
+                        r
+                        for r in claim.evidence_ids
+                        if r in state.sources and quote in " ".join(texts[r].split())
+                    ),
+                    None,
+                )
+                if ref:
+                    notes.append(f"The quote appears in {ref}.")
+                    refs.append(ref)
+                else:
+                    missing.append("the quote")
+            for left, right in sums[i]:
+                verdict = verdicts.get(f"rounded:{left}={right}")
+                if verdict == "passed":
+                    notes.append(f"{left} = {right} is correct.")
+                    settled.update(prose.numbers(f"{left} = {right}"))
+                elif verdict == "failed":
+                    missing.append(f"{left} = {right}")
+            numbers = dict.fromkeys(prose.numbers(text))
+            found: dict[str, list[str]] = {}
+            evidence = {ref: known[ref] for ref in claim.evidence_ids}
+            for raw in numbers:
+                if not prose.distinctive(raw):
+                    continue
+                if ref := prose.locate(raw, prose.is_percent(text, raw), evidence, close):
+                    found.setdefault(ref, []).append(raw)
+                elif raw not in settled:
+                    missing.append(raw)
+            for ref, values in found.items():
+                notes.append(f"Found in {ref}: {', '.join(values)}.")
+                refs.append(ref)
+            if missing:
+                notes.append(f"Not confirmed: {', '.join(missing)}.")
+            matched = bool(notes) and not missing
+            short = [
+                raw for raw in numbers if not prose.distinctive(raw) and raw not in settled
+            ]
+            if matched and short:
+                notes.append(f"Too short to confirm: {', '.join(short)}.")
+            checked[i] = CheckResult(
+                method="numerical" if any(r in outputs for r in refs) else "source",
+                scope="partial" if matched else "unsupported",
+                outcome="inconclusive",
+                evidence_ids=tuple(dict.fromkeys(refs)) or claim.evidence_ids,
+                details=" ".join(dict.fromkeys(notes or [UNSUPPORTED]))[:1000],
+            )
+        return checked
+
     async def assess(
         self, memory: MemoryManager, claims: tuple[Claim, ...]
     ) -> list[Assessment]:
@@ -236,6 +320,7 @@ class Verifier:
         outputs: dict[str, Observation] = {}
         checked: dict[int, CheckResult] = {}
         equations: dict[int, str] = {}
+        sentences: dict[int, Claim] = {}
         for i, claim in enumerate(claims):
             text = claim.statement.strip()
             refs = claim.evidence_ids
@@ -270,13 +355,8 @@ class Verifier:
                     )
                     break
             if i not in checked:
-                checked[i] = CheckResult(
-                    method="source" if any(r in state.sources for r in refs) else "numerical",
-                    scope="unsupported",
-                    outcome="inconclusive",
-                    evidence_ids=refs,
-                    details="Provide a verbatim sentence, a labeled value, or a checkable equation.",
-                )
+                sentences[i] = claim
+        checked.update(await self._partial(state, sentences, outputs))
         if equations:
             results = await _math(
                 list(equations.values()), self.absolute, self.relative, self.timeout

@@ -484,9 +484,14 @@ function outcome(run, status, result, message, resume) {
   const total = result?.answer?.claims.length || 0;
   const open = new Set(result?.unverified_claims || []);
   const checked = total - (result?.unverified_claims.length || 0);
+  // Some of the sentence matched the evidence, but the statement as a whole is unconfirmed.
+  const partial = new Map((result?.answer ? result.verifications || [] : [])
+    .filter((check) => check.scope === "partial" && open.has(check.statement))
+    .map((check) => [check.statement, check.details]));
+  const more = partial.size ? ` ${partial.size} more ${partial.size === 1 ? "was" : "were"} partly checked.` : "";
   const heads = {
     completed: ["good", total ? `Answered. All ${count(total, "claim")} passed automated checks.` : "Answered."],
-    completed_unverified: ["warn", `Answered. ${checked} of ${count(total, "claim")} passed automated checks.`],
+    completed_unverified: ["warn", `Answered. ${checked} of ${count(total, "claim")} passed automated checks.${more}`],
     partial: ["warn", `Partly answered. ${REASONS[result?.stop_reason] || ""}`],
     cancelled: ["", "Stopped."],
     failed: ["bad", `The run failed. ${message || result?.diagnostic || ""}`],
@@ -513,8 +518,11 @@ function outcome(run, status, result, message, resume) {
     box.append(h("details", {}, h("summary", {}, `Claims (${answer.claims.length})`),
       h("ul", { class: "claims" }, answer.claims.map((claim) => {
         const good = result.answer && !open.has(claim.statement);
-        return h("li", {}, h("span", { class: good ? "mark good" : "mark" }, good ? "Checked" : "Not checked"),
-          h("span", {}, claim.statement, h("span", { class: "muted" }, ` ${claim.evidence_ids.join(", ")}`)));
+        const detail = partial.get(claim.statement);
+        return h("li", {},
+          h("span", { class: good ? "mark good" : detail ? "mark partly" : "mark" }, good ? "Checked" : detail ? "Partly checked" : "Not checked"),
+          h("span", {}, claim.statement, h("span", { class: "muted" }, ` ${claim.evidence_ids.join(", ")}`),
+            detail && h("span", { class: "detail" }, detail)));
       }))));
   }
   if (result.citations.length) {

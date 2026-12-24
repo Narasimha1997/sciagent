@@ -1337,3 +1337,24 @@ def test_finish_mode_leaves_calls_for_corrections(store):
     run(AgentLoop(script, store, search=Provider(), policy=policy, budget=budget))
     modes = [json.loads(v.messages[-1].content)["mode"] for v in script.views]
     assert modes[-3:] == ["finish"] * 3 and modes[-4] != "finish"
+
+
+def test_partly_checked_claim_is_recorded_but_not_verified(store, backend, tmp_path):
+    backend.execute = lambda text, timeout: Cell(
+        success=True, stderr="", stdout="capacity 0.5310044"
+    )
+    text = "The capacity is 0.5310044 bits per use."
+    script = Script(code(), answer("obs-1", text=text))
+    result = run(controller(script, store, backend, tmp_path))
+    assert result.status == "completed_unverified"
+    assert result.unverified_claims == (text,)
+    assert result.findings == ()
+    assert [(c.scope, c.outcome) for c in result.verifications] == [("partial", "inconclusive")]
+    strict = controller(
+        Script(code(), *[answer("obs-1", text=text)] * 19),
+        store,
+        backend,
+        tmp_path,
+        policy=LoopPolicy(require_verified_claims=True),
+    )
+    assert run(strict).answer is None

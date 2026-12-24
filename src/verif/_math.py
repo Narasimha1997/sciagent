@@ -68,7 +68,24 @@ def expression(text: str, symbolic: bool) -> Any:
     return build(tree.body)
 
 
+def rounded(statement: str, absolute: float, relative: float) -> tuple[str, str]:
+    """Check a calculation from a sentence, where '=' often means a rounded result."""
+    left, right = statement.removeprefix("rounded:").split("=")
+    a, b = expression(left, False), expression(right, False)
+    places = re.fullmatch(r"\s*-?\d*\.(\d+)(?:[eE]([-+]?\d+))?\s*", right)
+    half = sp.Rational(0)
+    if places:
+        half = sp.Rational(10) ** (int(places[2] or 0) - len(places[1])) / 2
+    scale = max(abs(a.evalf(50)), abs(b.evalf(50)))
+    limit = max(half, sp.Rational(str(absolute)), sp.Rational(str(relative)) * scale)
+    # Floating-point output differs from the exact result in its last digits.
+    passed = abs((a - b).evalf(50)) <= limit
+    return ("passed" if passed else "failed"), "Recomputed at 50 digits."
+
+
 def check(statement: str, absolute: float, relative: float) -> tuple[str, str]:
+    if statement.startswith("rounded:"):
+        return rounded(statement, absolute, relative)
     identity = statement.startswith("identity:")
     left, op, right = re.split(r"(~=|≈|==|=)", statement.removeprefix("identity:").strip())
     a, b = expression(left, identity), expression(right, identity)

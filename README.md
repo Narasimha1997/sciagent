@@ -1,10 +1,18 @@
 # sciagent
 
-sciagent is an AI agent for maths and scientific computing. Give it a question and it will look up papers, write and run Python or SageMath code, and come back with an answer that shows where each claim came from.
+**Ask a language model a hard maths question and you'll get a confident answer, but you won't know which parts to trust. sciagent is built around that problem. It works more like a careful research assistant: it reads the paper, writes the code, runs it in a sandbox, and then goes back over its own answer to see what holds up. Did that quote really appear in the paper? Did the code really print that number? Every claim comes back marked "Checked" or "Not checked", with a link to the passage or code output it cites. You still have to use your own judgement, but you know where to start looking. It's open source, runs on your machine with your OpenAI API key, and lets you watch each step as it happens.**
 
-![The sciagent web UI answering a question about the maths behind TCP, with each claim marked as checked or not checked and the paper's pages listed as sources](docs/preview.png)
+> **Note: The project is still in alpha and is actively being developed and tested.
 
-Language models are good at sounding right. So when sciagent finishes, it tries to check its own claims: does the quote really appear in the paper, did the code really print that number, does the algebra hold? Anything it couldn't check is labelled "Not checked", so you know what to look at yourself.
+## What it looks like
+
+Here it's asked for the capacity of a noisy channel, using Shannon's 1948 paper. You can follow each step as it happens:
+
+![Steps of a run in the web UI: a web search, reading a PDF, searching its text and running Python, each with its purpose and duration](docs/ss1.png)
+
+The answer comes with its limitations, claims and sources. In this run none of the claims were in a form the checker could confirm, so they're all marked "Not checked":
+
+![The finished answer, giving a capacity of about 0.531 bits per use, followed by its limitations, six claims marked as not checked and two pages of Shannon's paper as sources](docs/ss2.png)
 
 ## What it does
 

@@ -1,5 +1,6 @@
 import asyncio
 import sqlite3
+from time import monotonic
 
 import pytest
 
@@ -222,3 +223,66 @@ def test_printed_booleans_fractions_empty_lists_and_rounding(memory):
     assert {t: r.outcome for t, r in zip(expected, results, strict=True)} == expected
     rounded = results[list(expected).index("weights: [0.186, 0.307, 0.506]")]
     assert "rounded" in rounded.details
+
+
+@pytest.fixture
+def prose_memory():
+    with MemoryStore() as store:
+        run = store.create("prose", Task(objective="Check sentences"))
+        observe(run, "capacity 0.5310044064107188\nerrors 7\nrate 0.0991033\ntotal 1234567")
+        run.add_source(
+            "Paper",
+            "https://example.org",
+            ["The longest chain serves as proof of the sequence of events. P=0.0009137"],
+        )
+        yield run
+
+
+@pytest.mark.parametrize(
+    ("text", "ref", "note"),
+    [
+        ("The capacity is 0.5310044064107188 bits per use.", "obs-1", "Found in obs-1"),
+        ("The capacity is about 0.5310.", "obs-1", "0.5310"),
+        ("The error rate was 9.91033%.", "obs-1", "9.91033"),
+        ("It counted 1,234,567 events and 7 errors.", "obs-1", "Too short to confirm: 7"),
+        ("For p = 0.1 it is 1 - 0.4689 = 0.5311 bits.", "obs-1", "1 - 0.4689 = 0.5311"),
+        ("The table lists P=0.0009137 for z=5.", "S1", "Found in S1"),
+        ("The table lists 9.137 × 10^-4.", "S1", "Found in S1"),
+        (
+            'It says "The longest chain serves as proof of the sequence of events."',
+            "S1",
+            "The quote appears in S1",
+        ),
+    ],
+)
+def test_sentences_are_partly_checked_and_never_pass(prose_memory, text, ref, note):
+    check = assess(prose_memory, claim(text, ref))[0]
+    assert (check.scope, check.outcome) == ("partial", "inconclusive")
+    assert note in check.details
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "There were 7 errors.",
+        "The capacity is 0.5319.",
+        "The capacity is 0.5310044064107188, not 0.6123.",
+        "In 1948 it had capacity.",
+        "So 1 - 0.47 = 0.54 of the total.",
+        "The value x2 + 1 = 5 holds, as does n - 1 + 2 = 5.",
+        "Note 3 * 5 = 1 mod 7.",
+        "It is 0.5 * 0.2 = 10% of it.",
+        "Then 2 + 3 = 5n for the count.",
+        'It says "The longest chain proves nothing about the sequence of events."',
+    ],
+)
+def test_unmatched_or_ambiguous_sentences_stay_unchecked(prose_memory, text):
+    check = assess(prose_memory, claim(text, "obs-1", "S1"))[0]
+    assert (check.scope, check.outcome) == ("unsupported", "inconclusive")
+
+
+def test_long_sentence_is_checked_quickly(prose_memory):
+    start = monotonic()
+    texts = ("1" * 5000, "(" * 5000, "1 + " * 2000 + "= 3", "0.12345 " * 900)
+    assess(prose_memory, *(claim(text) for text in texts))
+    assert monotonic() - start < 4

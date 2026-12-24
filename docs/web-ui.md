@@ -43,7 +43,13 @@ The line at the top tells you how it went:
 | Partly answered | The run hit a limit or some results are missing. The message says which. |
 | The run failed | Something went wrong. If there was a draft, it's shown. |
 
-Open **Claims** to see which ones were checked, and **Sources** for the pages behind them. Plots and other files the agent made are inside the steps.
+Open **Claims** to see how each one did, and **Sources** for the pages behind them:
+
+- **Checked:** the whole claim passed.
+- **Partly checked:** a calculation, number or quote inside the sentence was confirmed, and the note below the claim says which. Read the sentence yourself, because a correct number can still be described wrongly.
+- **Not checked:** nothing could be confirmed. That doesn't mean it's wrong.
+
+Plots and other files the agent made are inside the steps.
 
 If runs often stop at a limit, you can [raise it](configuration.md#run-limits).
 
