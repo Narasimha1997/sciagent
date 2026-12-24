@@ -6,13 +6,13 @@
 
 ## What it looks like
 
-Here it's asked for the capacity of a noisy channel, using Shannon's 1948 paper. You can follow each step as it happens:
+Here it's asked to find the Bitcoin paper, quote a sentence from it and recompute two of its numbers. You can follow each step as it happens:
 
-![Steps of a run in the web UI: a web search, reading a PDF, searching its text and running Python, each with its purpose and duration](docs/ss1.png)
+![Steps of a run in the web UI: two web searches, two reads of the Bitcoin paper and the Python code that recomputes the attacker's success probability](docs/ss1.png)
 
-The answer comes with its limitations, claims and sources. In this run none of the claims were in a form the checker could confirm, so they're all marked "Not checked":
+The answer comes with its limitations, claims and sources. Each claim shows how far it could be confirmed, and "Partly checked" ones say what was found:
 
-![The finished answer, giving a capacity of about 0.531 bits per use, followed by its limitations, six claims marked as not checked and two pages of Shannon's paper as sources](docs/ss2.png)
+![The finished answer, saying the recomputed values match the paper, followed by its limitations, five claims marked as checked, partly checked or not checked, and two pages of the Bitcoin paper as sources](docs/ss2.png)
 
 ## What it does
 

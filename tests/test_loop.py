@@ -1358,3 +1358,40 @@ def test_partly_checked_claim_is_recorded_but_not_verified(store, backend, tmp_p
         policy=LoopPolicy(require_verified_claims=True),
     )
     assert run(strict).answer is None
+
+
+def test_vague_claims_are_returned_once_with_the_printed_lines(store, backend, tmp_path):
+    backend.execute = lambda text, timeout: Cell(
+        success=True,
+        stderr="",
+        stdout="p= 0.1\ncapacity= 0.5310044\nvalue: 0.1234\nvalue: 0.5678",
+    )
+    policy = LoopPolicy(revise_claims=True)
+    vague = answer("obs-1", text="The capacity is 0.5310044 bits per use.")
+    exact = answer("obs-1", text="capacity: 0.5310044")
+
+    script = Script(code(), vague, exact)
+    result = run(controller(script, store, backend, tmp_path, policy=policy))
+    assert result.status == "completed"
+    assert "use 'capacity: 0.5310044' (obs-1)" in script.views[2].messages[-1].content + str(
+        store.observation(result.run_id, "obs-2").content
+    )
+
+    # A model that doesn't comply still gets its answer accepted the second time.
+    result = run(
+        controller(Script(code(), vague, vague), store, backend, tmp_path, policy=policy)
+    )
+    assert result.status == "completed_unverified"
+    assert result.usage.model_calls == 3
+
+    # A label with two values can't be checked, so there is nothing to suggest.
+    unclear = answer("obs-1", text="It came to 0.1234 in total.")
+    result = run(controller(Script(code(), unclear), store, backend, tmp_path, policy=policy))
+    assert result.usage.model_calls == 2
+
+    # Near the end of the budget the first answer is kept.
+    tight = Budget(max_model_calls=4)
+    result = run(
+        controller(Script(code(), vague), store, backend, tmp_path, policy=policy, budget=tight)
+    )
+    assert result.status == "completed_unverified"

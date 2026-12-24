@@ -62,7 +62,9 @@ class Settings:
     limits: Budget = field(
         default_factory=lambda: Budget(max_model_calls=20, max_output_tokens=32_000)
     )
-    policy: LoopPolicy = field(default_factory=lambda: LoopPolicy(max_tokens_per_call=8192))
+    policy: LoopPolicy = field(
+        default_factory=lambda: LoopPolicy(max_tokens_per_call=8192, revise_claims=True)
+    )
     # Reserve room for the output schema, which counts as model input.
     context: ContextPolicy = field(
         default_factory=lambda: ContextPolicy(max_input_tokens=32_000, reserve_tokens=3000)

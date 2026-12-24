@@ -49,6 +49,8 @@ Open **Claims** to see how each one did, and **Sources** for the pages behind th
 - **Partly checked:** a calculation, number or quote inside the sentence was confirmed, and the note below the claim says which. Read the sentence yourself, because a correct number can still be described wrongly.
 - **Not checked:** nothing could be confirmed. That doesn't mean it's wrong.
 
+If most claims are too loosely worded to check, the agent is asked once to rewrite them. You'll see that as a **Review** step marked "Needs changes".
+
 Plots and other files the agent made are inside the steps.
 
 If runs often stop at a limit, you can [raise it](configuration.md#run-limits).

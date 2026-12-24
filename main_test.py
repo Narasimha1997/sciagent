@@ -209,7 +209,9 @@ async def main(
                 checker=check_example if example else None,
                 budget=LIMITS,
                 policy=LoopPolicy(
-                    max_tokens_per_call=8192, require_verified_claims=strict_verification
+                    max_tokens_per_call=8192,
+                    require_verified_claims=strict_verification,
+                    revise_claims=True,
                 ),
                 # Reserve room for the output schema, which counts as model input.
                 context_policy=ContextPolicy(max_input_tokens=32_000, reserve_tokens=3000),

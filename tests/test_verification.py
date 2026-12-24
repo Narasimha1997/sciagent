@@ -286,3 +286,34 @@ def test_long_sentence_is_checked_quickly(prose_memory):
     texts = ("1" * 5000, "(" * 5000, "1 + " * 2000 + "= 3", "0.12345 " * 900)
     assess(prose_memory, *(claim(text) for text in texts))
     assert monotonic() - start < 4
+
+
+def test_labels_with_punctuation_match_printed_lines():
+    with MemoryStore() as store:
+        run = store.create("labels", Task(objective="Check labels"))
+        observe(run, "paper_q_0.1_z_5: 0.0009136822\nH(p)= 0.4689956\nP(q=0.3, z=5): 0.1773523")
+        checks = assess(
+            run,
+            claim("paper_q_0.1_z_5: 0.0009136822"),
+            claim("H(p): 0.4689956"),
+            claim("P(q=0.3, z=5): 0.1773523"),
+            claim("paper_q_0.1_z_5: 0.0009136"),
+            claim("paper_q_0x1_z_5: 0.0009136822"),
+        )
+    assert [c.outcome for c in checks] == [
+        "passed",
+        "passed",
+        "passed",
+        "failed",
+        "inconclusive",
+    ]
+
+
+def test_sentence_after_dropped_words_is_only_partly_checked():
+    text = "We have proposed a system for electronic transactions without trust."
+    with MemoryStore() as store:
+        run = store.create("heading", Task(objective="Check a sentence"))
+        run.add_source("Paper", "https://example.org", [f"It ends. Conclusion {text} More."])
+        check = assess(run, claim(text, "S1"))[0]
+    assert (check.scope, check.outcome) == ("partial", "inconclusive")
+    assert "part of a longer sentence" in check.details

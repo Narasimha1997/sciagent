@@ -35,6 +35,12 @@ def sandbox_factory(memory: MemoryManager, config: SandboxConfig) -> SandboxMana
     return SandboxManager(memory.state.run_id, config, memory=memory)
 
 
+REVISE = (
+    "The answer is acceptable, but most claims can't be checked as written. Submit it once "
+    "more with the same answer text and these claims rewritten, each as its own claim."
+)
+
+
 class Executor:
     def __init__(
         self,
@@ -126,8 +132,15 @@ class Executor:
             raise ValueError(gap)
         return step, None
 
+    def _revised(self) -> bool:
+        return any(
+            isinstance(step.action.action, FinalAnswer)
+            and REVISE in self.memory.observation(step.observation_id).content
+            for step in self.memory.state.trajectory
+        )
+
     async def _verify(
-        self, action: FinalAnswer | VerifyClaim
+        self, action: FinalAnswer | VerifyClaim, revise: bool
     ) -> tuple[Observation, list[Assessment]]:
         start = monotonic()
         if isinstance(action, FinalAnswer):
@@ -153,6 +166,11 @@ class Executor:
         ]
         if failures:
             gaps.append(" ".join(failures[:8]) + " Correct or withdraw unsupported claims.")
+        if revise and not gaps and isinstance(action, FinalAnswer) and not self._revised():
+            passed = sum(check.outcome == "passed" for _, check in checks)
+            hints = self.verifier.suggest(self.memory, checks)
+            if hints and passed * 2 < len(checks):
+                gaps.append(f"{REVISE} {' '.join(hints[:8])}")
         if gaps:
             content = " ".join(gaps)
         elif isinstance(action, VerifyClaim):
@@ -183,6 +201,8 @@ class Executor:
         remaining: float,
         inputs: int,
         outputs: int,
+        *,
+        revise: bool = False,
     ) -> None:
         action = step.action
         if isinstance(action, ExecuteCode):
@@ -226,7 +246,7 @@ class Executor:
             document = None
             checks: list[Assessment] = []
             if isinstance(action, FinalAnswer | VerifyClaim):
-                result, checks = await self._verify(action)
+                result, checks = await self._verify(action, revise)
             elif isinstance(action, DocumentAction):
                 assert self.documents is not None
                 try:

@@ -23,7 +23,7 @@ NUMBER = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d{1,3})?")
 FRACTION = re.compile(r"[-+]?\d+/\d*[1-9]\d*")
 BOOLEANS = {"true": True, "false": False}
 Value = Fraction | bool
-LABEL = re.compile(r"([a-zA-Z][a-zA-Z0-9_ -]{0,63}):\s*(.+)")
+LABEL = re.compile(r"([a-zA-Z][a-zA-Z0-9_ .,()=|/-]{0,63}):\s*(.+)")
 ARITHMETIC = re.compile(r"(?:[0-9eE +.*/()^~≈=\-]|sqrt|exp|log|sin|cos)+")
 MAX_CLAIMS = 32
 MAX_EQUATIONS = 64
@@ -225,6 +225,46 @@ class Verifier:
             f"atol={self.absolute}, rtol={self.relative}.{note}{conflict}",
         )
 
+    def suggest(self, memory: MemoryManager, checks: list[Assessment]) -> list[str]:
+        """Show how to rewrite unconfirmed claims so that they can be checked."""
+        state = memory.state
+        hints = []
+        used = {claim.statement for claim, check in checks if check.outcome == "passed"}
+        for i, (claim, check) in enumerate(checks, 1):
+            if check.outcome == "passed":
+                continue
+            wanted = {n for n in prose.numbers(claim.statement) if prose.distinctive(n)}
+            lines = []
+            outputs = {
+                r: memory.observation(r) for r in claim.evidence_ids if r not in state.sources
+            }
+            for ref, output in outputs.items():
+                for line in output.content.splitlines():
+                    parsed = parse_labeled(re.sub(r"\s*=\s*", ": ", line.strip(), count=1))
+                    if not parsed or len(line) > 200:
+                        continue
+                    label = parsed[0]
+                    value = line.strip()[len(label) :].lstrip(" :=")
+                    text = f"{label}: {value}"
+                    named = re.search(rf"(?<!\w){re.escape(label)}(?!\w)", claim.statement)
+                    if text not in used and (
+                        (len(label) >= 4 and named) or wanted & set(prose.numbers(value))
+                    ):
+                        # A label printed with several values can't be checked.
+                        result = self._compare(*parsed, outputs)
+                        if not result or result.outcome != "passed":
+                            continue
+                        used.add(text)
+                        lines.append(f"'{text}' ({ref})")
+            if lines:
+                hints.append(f"Claim {i}: use {', '.join(lines[:3])}.")
+            elif sources := [r for r in claim.evidence_ids if r in state.sources]:
+                hints.append(
+                    f"Claim {i}: copy one complete sentence word for word from "
+                    f"{' or '.join(sources[:3])}, without quotation marks or added words."
+                )
+        return hints
+
     async def _partial(
         self, state: WorkingMemory, claims: dict[int, Claim], outputs: dict[str, Observation]
     ) -> dict[int, CheckResult]:
@@ -255,6 +295,14 @@ class Verifier:
             missing: list[str] = []
             refs: list[str] = []
             settled: set[str] = set()
+            sentence = " ".join(claim.statement.split())
+            if len(sentence.split()) >= prose.MIN_QUOTE_WORDS and sentence[-1] in ".!?":
+                # Words before it, such as a heading or 'It is false that', were left out.
+                for r in claim.evidence_ids:
+                    if r in state.sources and sentence in " ".join(texts[r].split()):
+                        notes.append(f"Appears in {r} as part of a longer sentence.")
+                        refs.append(r)
+                        break
             for quote in prose.quotes(text):
                 ref = next(
                     (

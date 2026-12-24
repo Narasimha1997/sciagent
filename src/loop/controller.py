@@ -12,7 +12,7 @@ from uuid import uuid4
 from src.context import ContextBudgetError, ContextManager, ContextPolicy, ModelContext
 from src.context.budget import TokenCounter, byte_count
 from src.context.renderer import data
-from src.loop.budget import LoopPolicy, allowance, charge, exhausted
+from src.loop.budget import LoopPolicy, allowance, can_revise, charge, exhausted
 from src.loop.console import ConsoleStream, RunView
 from src.loop.evaluator import Reviewer, evaluate, fingerprint
 from src.loop.executor import Executor, SandboxFactory, sandbox_factory
@@ -304,7 +304,14 @@ class _Run:
             remaining = self.remaining()
             if remaining <= 0:
                 return StopReason.TIME_LIMIT
-            await self.executor.execute(self.context, step, remaining, inputs, outputs)
+            await self.executor.execute(
+                self.context,
+                step,
+                remaining,
+                inputs,
+                outputs,
+                revise=can_revise(s, self.policy, remaining),
+            )
             if self.remaining() <= 0:
                 return StopReason.TIME_LIMIT
             if reason := self._observe():

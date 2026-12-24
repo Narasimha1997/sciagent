@@ -23,6 +23,8 @@ class LoopPolicy(Record):
     absolute_tolerance: NonNegativeFloat = 1e-9
     relative_tolerance: NonNegativeFloat = 1e-9
     require_verified_claims: bool = False
+    # Return an answer once if most claims could be rewritten in a checkable form.
+    revise_claims: bool = False
     final_token_reserve: NonNegativeInt = 3000
     finish_calls: PositiveInt = 3
     search_limit: PositiveInt = 5
@@ -45,6 +47,18 @@ def finish_calls(budget: Budget, policy: LoopPolicy) -> int:
     """Keep calls to correct a rejected answer without consuming a small budget."""
     calls = min(budget.max_model_calls, budget.max_iterations)
     return min(policy.finish_calls, max(1, calls // 5))
+
+
+def can_revise(state: AgentState, policy: LoopPolicy, remaining: float) -> bool:
+    """Allow an optional revision only when it can't cost the run its answer."""
+    b, u = state.budget, state.usage
+    return (
+        policy.revise_claims
+        and b.max_cost_usd is None
+        and min(b.max_model_calls - u.model_calls, b.max_iterations - u.iterations) >= 3
+        and b.max_output_tokens - u.output_tokens >= 2 * final_reserve(b, policy)
+        and remaining >= policy.model_timeout
+    )
 
 
 def exhausted(state: AgentState) -> StopReason | None:

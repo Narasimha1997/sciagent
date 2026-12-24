@@ -64,6 +64,15 @@ and years turn up by chance, so they are listed as too short to confirm or left 
 A calculation that doesn't match keeps the claim unverified but doesn't reject the answer,
 because the text around it can change its meaning, as in `3 * 5 = 1 mod 7`.
 
+## One rewrite
+
+With `LoopPolicy(revise_claims=True)`, which the web server and `main_test.py` use, an
+otherwise acceptable answer is returned once if fewer than half of its claims passed and
+the verifier can say how to rewrite them, for example
+`Claim 4: use 'capacity: 0.5310044' (obs-5).` The second answer goes through ordinary
+review. This costs one model call. It is skipped near the end of the budget, and when a
+cost limit is set.
+
 ## Review policy
 
 ```python
