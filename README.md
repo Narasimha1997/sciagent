@@ -2,7 +2,7 @@
 
 **Ask a language model a hard maths question and you'll get a confident answer, but you won't know which parts to trust. sciagent is built around that problem. It works more like a careful research assistant: it reads the paper, writes the code, runs it in a sandbox, and then goes back over its own answer to see what holds up. Did that quote really appear in the paper? Did the code really print that number? Every claim comes back marked "Checked" or "Not checked", with a link to the passage or code output it cites. You still have to use your own judgement, but you know where to start looking. It's open source, runs on your machine with your OpenAI API key, and lets you watch each step as it happens.**
 
-> **Note: The project is still in alpha and is actively being developed and tested.
+> **Note: The project is still in alpha and is actively being developed and tested.**
 
 ## What it looks like
 
