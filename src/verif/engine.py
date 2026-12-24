@@ -226,7 +226,11 @@ class Verifier:
         )
 
     def suggest(self, memory: MemoryManager, checks: list[Assessment]) -> list[str]:
-        """Show how to rewrite unconfirmed claims so that they can be checked."""
+        """Name the printed lines that state the same results as unconfirmed claims.
+
+        Claims about sources get no suggestion. Asking for a sentence that can be checked
+        makes the model replace a relevant claim with an unrelated quotation.
+        """
         state = memory.state
         hints = []
         used = {claim.statement for claim, check in checks if check.outcome == "passed"}
@@ -258,11 +262,6 @@ class Verifier:
                         lines.append(f"'{text}' ({ref})")
             if lines:
                 hints.append(f"Claim {i}: use {', '.join(lines[:3])}.")
-            elif sources := [r for r in claim.evidence_ids if r in state.sources]:
-                hints.append(
-                    f"Claim {i}: copy one complete sentence word for word from "
-                    f"{' or '.join(sources[:3])}, without quotation marks or added words."
-                )
         return hints
 
     async def _partial(

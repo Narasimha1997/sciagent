@@ -52,7 +52,8 @@ class RecallMemory(Record):
 
 class Claim(Record):
     statement: Text = Field(
-        description="One fact in a form that can be checked, with no words around it. Use "
+        description="One fact that the answer to the question depends on, in a form that can be "
+        "checked, with no words around it. Use "
         "'label: value' copied from a printed line, a complete sentence copied word for word "
         "from the cited passage, an equation such as 1 - 0.25 = 0.75, or 'identity: ...'. "
         "Put explanations and paraphrases in answer instead.",

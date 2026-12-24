@@ -70,7 +70,9 @@ With `LoopPolicy(revise_claims=True)`, which the web server and `main_test.py` u
 otherwise acceptable answer is returned once if fewer than half of its claims passed and
 the verifier can say how to rewrite them, for example
 `Claim 4: use 'capacity: 0.5310044' (obs-5).` The second answer goes through ordinary
-review. This costs one model call. It is skipped near the end of the budget, and when a
+review. Only lines that state the
+same result are suggested. Claims about sources are left alone, so that the model doesn't
+swap them for unrelated sentences that happen to be checkable. This costs one model call. It is skipped near the end of the budget, and when a
 cost limit is set.
 
 ## Review policy

@@ -1395,3 +1395,13 @@ def test_vague_claims_are_returned_once_with_the_printed_lines(store, backend, t
         controller(Script(code(), vague), store, backend, tmp_path, policy=policy, budget=tight)
     )
     assert result.status == "completed_unverified"
+
+
+def test_source_claims_are_not_sent_back_for_a_quotation(store, backend, tmp_path):
+    claims = answer("S1", text="The table gives 2^2 as four.")
+    script = Script(search(), claims)
+    policy = LoopPolicy(revise_claims=True)
+    loop = controller(script, store, backend, tmp_path, policy=policy, search=Provider())
+    result = run(loop)
+    assert result.status == "completed_unverified"
+    assert result.usage.model_calls == 2

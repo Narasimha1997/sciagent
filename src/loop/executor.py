@@ -37,7 +37,8 @@ def sandbox_factory(memory: MemoryManager, config: SandboxConfig) -> SandboxMana
 
 REVISE = (
     "The answer is acceptable, but most claims can't be checked as written. Submit it once "
-    "more with the same answer text and these claims rewritten, each as its own claim."
+    "more, changing only the claims listed here. Keep the answer text and every other claim "
+    "as they are, and don't add claims that the question doesn't need."
 )
 
 
